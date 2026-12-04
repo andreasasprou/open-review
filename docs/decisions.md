@@ -362,6 +362,34 @@ parents from [gpt-6-2-models](#gpt-6-2-models) stay?
 - Reopen when an evaluation that grades importance (would the author fix this
   before merging?) shows a 6.2 model ahead; see
   [importance-bar](#importance-bar).
+- **Production check, 2026-12-04.** One week after the rollback, with
+  [edge-case-gate](#edge-case-gate), [converge-after-block](#converge-after-block)
+  and [hosted-converge](#hosted-converge) live in all three consumers. The
+  measures and parser are the same as in the table above, and reviews that ran
+  a current parent model are counted (3,243 reviews, 1,331 PRs):
+
+  | Measure | Before 6.2 | On 6.2 | After rollback |
+  |---|---|---|---|
+  | Findings per review | 0.27 | 1.67 | 0.25 |
+  | Reviews that block the merge | 6% | 21% | 2% |
+  | Reviews per PR | 2.65 | 4.10 | 2.44 |
+  | Reviews that were a full re-review after a block | 4% | 13% | 0% |
+
+  - On the most affected consumer, reviews that block the merge fell to 2%
+    (12% before the switch, 61% on 6.2).
+  - 1,025 reviews in the week were incremental and 152 carried an unchanged
+    patch.
+  - 114 reviews in the same week still ran a GPT-6.2 parent, from a stale
+    engine checkout or an explicit model on a local run. Under the same gate
+    they blocked 30% of the time, with 2.29 findings per review. This is not
+    a controlled comparison: they include sensitive-path PRs and one
+    engineer's runs. The result agrees with the simulated block rates in
+    [importance-bar](#importance-bar).
+  - The parser misses 11–20% of finding lines in each period, so every
+    period's findings per review are undercounted by a similar share.
+  - Decision unchanged: keep the current parents. Owner, 2026-11-27: no
+    further 6.2 tuning run now. Reopen on bugs the reviewer should have
+    caught, on review-cost pressure, or when a newer model arrives.
 
 ### gpt-6-2-models
 
