@@ -318,6 +318,7 @@ TRUSTED_RUNNER_FILES=(
   "review-scope.cjs"
   "risk-triage.cjs"
   "risk-triage-prompt.txt"
+  "model-catalog.cjs"
 )
 
 # A consumer may pin the engine to the same commit as its hosted action.
@@ -1123,7 +1124,11 @@ if [ -n "$PROVIDER_BASE_URL" ]; then
     # The key travels on stdin to curl, never on a command line.
     PROBE_CONFIG="$(printf 'header = "Authorization: Bearer %s"' "${!PROVIDER_ENV_KEY}")"
   fi
-  PROBE_ERROR="$(printf '%s\n' "$PROBE_CONFIG" | curl --config - -sS -f --max-time 15 "${PROVIDER_BASE_URL%/}/models?client_version=$REQUIRED_CODEX_CLI_VERSION" -o /dev/null 2>&1)" || {
+  # The response is the provider's model catalog (decision gpt-6-3-astra-floor-high).
+  # Codex reads it at startup, outside the sandbox and the clean home, from the
+  # private run directory.
+  MODEL_CATALOG="$RUN_DIR/model-catalog.json"
+  PROBE_ERROR="$(printf '%s\n' "$PROBE_CONFIG" | curl --config - -sS -f --max-time 15 "${PROVIDER_BASE_URL%/}/models?client_version=$REQUIRED_CODEX_CLI_VERSION" -o "$MODEL_CATALOG" 2>&1)" || {
     echo "error: model provider at $PROVIDER_BASE_URL is not reachable: ${PROBE_ERROR:-no diagnostic}" >&2
     exit 1
   }
@@ -1144,6 +1149,13 @@ if [ -n "$PROVIDER_BASE_URL" ]; then
     SHELL_ENV_EXCLUDE="[\"CODEX_HOME\",\"HOME\",\"RUNNER_TEMP\",\"$PROVIDER_ENV_KEY\"]"
     # Codex runs under env -i: hand it the key explicitly.
     CODEX_ENV+=("$PROVIDER_ENV_KEY=${!PROVIDER_ENV_KEY}")
+  fi
+  # Fails when the catalog does not list the parent model; a response that is
+  # not a catalog is not passed, with a warning.
+  MODEL_CATALOG_SHA="$(node "$ENGINE_DIR/model-catalog.cjs" "$MODEL_CATALOG" "$CODEX_MODEL" "$CODEX_SUBAGENT_MODEL")" || exit 1
+  if [ -n "$MODEL_CATALOG_SHA" ]; then
+    PROVIDER_ARGS+=(-c "model_catalog_json=\"$MODEL_CATALOG\"")
+    echo "Model catalog: sha256 $MODEL_CATALOG_SHA" | tee -a "$RUN_DIR/summary.txt"
   fi
 fi
 echo "Model provider: $MODEL_PROVIDER" | tee -a "$RUN_DIR/summary.txt"

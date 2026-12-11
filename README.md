@@ -41,7 +41,7 @@ advisory. `/open-review full`, `/open-review reset` or a manual dispatch without
 | `parent-model` / `parent-reasoning-effort` | `auto` / `high` | Parent reviewer. `auto` sets the review level: a PR that changes a stored-data, security or infrastructure path outside tests and Markdown, or a review, merge-gate, prompt, rule-pack or agent-instruction path, gets `gpt-6-astra` with 2 focused workers; otherwise a GPT-6.1 Sol triage call through `provider-base-url` gives `gpt-6.1-sol` at `high` without focused workers, or one `gpt-6.1-sol` `medium` pass without child threads or workers. A failed triage call counts as high. A model name always uses that model with the configured workers and effort |
 | `child-model` / `child-reasoning-effort` | `gpt-6-luna` / `max` | Default for child agents |
 | `codex-cli-version` | `0.169.1` | Exact `@openai/codex` version |
-| `provider-base-url` / `provider-env-key` | (required) / empty | The Responses-API model provider, with an optional variable that holds a Bearer key |
+| `provider-base-url` / `provider-env-key` | (required) / empty | The Responses-API model provider, with an optional variable that holds a Bearer key. Its `/models` response is passed to the parent as Codex's model catalog; a catalog that does not list the parent model fails the review |
 | `check-name` | `Open Review` | Check run name |
 | `command` | `open-review` | Slash command name(s) |
 | `decision-owners` | empty | Logins whose replies count as trusted dispositions |
