@@ -413,7 +413,7 @@ test("human-owned summaries ask for the concrete unblocker, not another decision
           stable_id: "provider-proof",
           severity: "P1",
           reachability: "normal_path",
-          likelihood: "unknown",
+          likelihood: "medium",
           likely_consequence: "The provider repair remains unverified.",
           worst_credible_consequence:
             "The changed provider request still fails in production.",

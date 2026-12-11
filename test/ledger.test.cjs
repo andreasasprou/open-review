@@ -808,7 +808,7 @@ test("a conflict invalidates an advisory deferral without blocking on its adviso
 });
 
 test("malformed duplicate deferred risk cannot reapply an old deferral", () => {
-	const baseline = modelFinding({ likelihood: "unknown", recoverability: "unknown", proof_strength: "speculative" });
+	const baseline = modelFinding({ likelihood: "medium", recoverability: "unknown", proof_strength: "speculative" });
 	const decision = { stable_id: "OR-1", kind: "DEFER_FOLLOW_UP", invariant: "Track this bug.",
 		scope: "This PR", evidence: "Independent issue", tracker: "ENG-123", owner_or_triage: "the sample owner",
 		decision_head_sha: A, comment_id: 50, actor_login: "sample-maintainer" };
@@ -820,7 +820,7 @@ test("malformed duplicate deferred risk cannot reapply an old deferral", () => {
 	const folded = foldReview({ output: { new_findings: [], prior_issue_evaluations: [
 		{ stable_id: "OR-1", result: "still_open", finding: baseline },
 		{ stable_id: "OR-1", result: "still_open", finding: modelFinding({
-			likelihood: "unknown", recoverability: "irreversible", proof_strength: "speculative",
+			likelihood: "medium", recoverability: "irreversible", proof_strength: "speculative",
 			affected_lifecycle_planes: [""],
 		}) },
 	] }, target: target(A), priorProjection, humanDecisions: [decision] });
@@ -878,6 +878,22 @@ test("v4 reader rejects tampered closure and decision references after rehashing
 		/Closing evaluation/);
 	assert.throws(() => validateProjection(mutate((copy) => { copy.closed_findings[0].finding.decision_ref = "github-comment:404"; })),
 		/canonical closed finding record/);
+});
+
+// Decision gpt-6-3-astra-floor-high: a normal-path P1 of low likelihood no longer blocks.
+test("a projection settled under edge-case-gate still verifies on read, but cannot be published", () => {
+	const { ContractError, hashCanonical, validateProjection } = require("../engine/ledger/projection.cjs");
+	const folded = foldReview({ output: { new_findings: [modelFinding({ likelihood: "low" }),
+		modelFinding({ stable_id: "OR-2", reachability: "compound_path", likelihood: "low" })], prior_issue_evaluations: [] },
+		target: target() });
+	const current = buildProjection({ candidate: folded, target: target(), checkIdentity: checkIdentity(), summaryCommentId: 99 });
+	assert.equal(current.conclusion, "pass");
+	// edge-case-gate blocked the normal-path P1 at any likelihood, and the compound-path P1 only at high or medium.
+	const { projection_sha256: _hash, ...base } = current;
+	const blockedBase = { ...base, conclusion: "block", watcher_action: "autonomous_batch", eligible_issue_ids: ["OR-1"] };
+	const blocked = { ...blockedBase, projection_sha256: hashCanonical(blockedBase) };
+	assert.equal(validateProjection(blocked, { existing: true }), blocked);
+	assert.throws(() => validateProjection(blocked), ContractError);
 });
 
 test("local settlement keeps prior findings when the model emits no new findings", () => {

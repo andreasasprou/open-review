@@ -62,7 +62,7 @@ function formatSeverityBadge(severity) {
 // reviewer found that 51.5% of its findings were low-or-unknown likelihood and
 // off the normal path yet still marked must-fix, and that prompt prose alone did
 // not correct it. Severity, reachability and likelihood are enforced here in
-// code instead, by the ledger's rule (decision edge-case-gate).
+// code instead, by the ledger's rule (decision gpt-6-3-astra-floor-high).
 function isMergeBlocker(issue) {
 	return (
 		riskBlocks(issue ?? {}) &&

@@ -6,9 +6,9 @@ publishes one summary comment, inline comments on diff lines, and a check run.
 Findings carry over between review passes through hidden state comments.
 
 A finding blocks the merge only when it is a likely failure: P0 and not
-`theoretical`, P1 on a `normal_path`, or P1 on a `compound_path` with `high` or
-`medium` likelihood. Every other finding is advisory, and an advisory finding
-never needs an owner decision. Trusted code makes that decision from the
+`theoretical`, or P1, not `theoretical`, with `high` or `medium` likelihood.
+Every other finding is advisory, and an advisory finding never needs an owner
+decision. Trusted code makes that decision from the
 structured output, not the model's verdict word.
 
 ## Use it

@@ -50,6 +50,7 @@ test("publisher keeps eight findings in summary, inline review, gate, and state"
 		id: `OR-${index + 1}`,
 		severity: index === 7 ? "P1" : "P2",
 		reachability: "normal_path",
+		likelihood: "high",
 		title: `Finding ${index + 1}`,
 	}));
 	const inlineComments = issues.map((issue, index) => ({

@@ -138,18 +138,25 @@ function isProposedFollowUp(finding) {
   return finding.disposition === "FOLLOW_UP" && finding.decision_ref === null;
 }
 
-// A finding's risk blocks only a likely failure (decision edge-case-gate): a
-// reachable P0, a normal-path P1, or a compound-path P1 of high or medium
-// likelihood. P2, theoretical, and unlikely compound-path P1 risks are advisory.
+// A finding's risk blocks only a likely failure (decision
+// gpt-6-3-astra-floor-high): a reachable P0, or a reachable P1 of high or
+// medium likelihood. P2, theoretical, and unlikely P1 risks are advisory.
 function riskBlocks(finding) {
-  if (finding.severity === "P0") return finding.reachability !== "theoretical";
-  return finding.severity === "P1" && (finding.reachability === "normal_path" ||
-    (finding.reachability === "compound_path" && ["high", "medium"].includes(finding.likelihood)));
+  if (finding.reachability === "theoretical") return false;
+  return finding.severity === "P0" ||
+    (finding.severity === "P1" && ["high", "medium"].includes(finding.likelihood));
 }
 
 // An owner decision blocks only when its risk blocks; follow-ups never block.
 function isMergeBlocker(finding) {
   return finding.disposition !== "FOLLOW_UP" && riskBlocks(finding);
+}
+
+// Projections published under edge-case-gate also blocked a normal-path P1 of
+// any likelihood.
+function wasEdgeCaseGateBlocker(finding) {
+  return isMergeBlocker(finding) || (finding.disposition !== "FOLLOW_UP" &&
+    finding.severity === "P1" && finding.reachability === "normal_path");
 }
 
 // Previously published v4 projections gated only reachable P0/P1 findings.
@@ -786,7 +793,8 @@ function minimalBlockingFinding(raw, stableId, target, reason) {
     severity: ["P0", "P1"].includes(raw?.severity) ? raw.severity : "P1",
     reachability: ["normal_path", "compound_path"].includes(raw?.reachability)
       ? raw.reachability : "normal_path",
-    likelihood: LIKELIHOODS.has(raw?.likelihood) ? raw.likelihood : "unknown",
+    // Only a high or medium likelihood keeps a P1 blocking.
+    likelihood: ["high", "medium"].includes(raw?.likelihood) ? raw.likelihood : "high",
     likely_consequence: repaired.likely_consequence,
     worst_credible_consequence: repaired.worst_credible_consequence,
     recoverability: RECOVERABILITY.has(raw?.recoverability) ? raw.recoverability : "irreversible",
@@ -1923,7 +1931,8 @@ function verifyProjection({ projection, allowLegacySettlement = false }) {
     fail("invalid_projection", "eligible_issue_ids must be a unique array");
   const currentSettlement = deriveCandidateSettlement(projection);
   const acceptedSettlements = allowLegacySettlement
-    ? [currentSettlement, deriveCandidateSettlement(projection, wasOwnerDecisionBlocker),
+    ? [currentSettlement, deriveCandidateSettlement(projection, wasEdgeCaseGateBlocker),
+        deriveCandidateSettlement(projection, wasOwnerDecisionBlocker),
         deriveCandidateSettlement(projection, wasMergeBlocker), deriveLegacySettlement(projection)]
     : [currentSettlement];
   if (

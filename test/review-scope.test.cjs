@@ -371,7 +371,7 @@ test("the local runner finds the saved ledger only of the run that published the
 	fs.mkdirSync(runDir, { recursive: true });
 	fs.writeFileSync(path.join(runDir, "summary.txt"), "PR: #1\nSettlement comment: https://example.test/c/9\n");
 	fs.writeFileSync(path.join(runDir, "local-settlement.json"), JSON.stringify({ mergeGate: { status: "BLOCK" },
-		ledger: { review_target: { head_sha: head }, open_findings: [{ stable_id: "OR-1", severity: "P1", reachability: "normal_path" }],
+		ledger: { review_target: { head_sha: head }, open_findings: [{ stable_id: "OR-1", severity: "P1", reachability: "normal_path", likelihood: "high" }],
 			closed_findings: [], prior_issue_evaluations: [] } }));
 	assert.equal(settledLedger({ root, settlement: { url: "https://example.test/c/9", head } }), path.join(runDir, "local-settlement.json"));
 	assert.equal(settledLedger({ root, settlement: { url: "https://example.test/c/8", head } }), null);
