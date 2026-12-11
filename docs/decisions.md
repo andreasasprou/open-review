@@ -24,7 +24,7 @@ decision entry behind it.
 
 | Setting | Value | Decision |
 | --- | --- | --- |
-| `parent-model` | `auto`: review level (floor-high `gpt-6-astra`, locally for at most 2 settled rounds and then `gpt-6.1-sol` at `high`; model-high `gpt-6.1-sol` at `high`; normal `gpt-6.1-sol` at `medium`, no child threads) | [risk-triage](#risk-triage), [astra-round-cap](#astra-round-cap), [gpt-6-2-rollback](#gpt-6-2-rollback), [gpt-6-3-astra](#gpt-6-3-astra) |
+| `parent-model` | `auto`: review level (floor-high `gpt-6.3-astra`, locally for at most 2 settled rounds and then `gpt-6.1-sol` at `high`; model-high `gpt-6.1-sol` at `high`; normal `gpt-6.1-sol` at `medium`, no child threads); every parent gets the provider's model catalog | [risk-triage](#risk-triage), [astra-round-cap](#astra-round-cap), [gpt-6-2-rollback](#gpt-6-2-rollback), [gpt-6-3-astra](#gpt-6-3-astra), [gpt-6-3-astra-floor-high](#gpt-6-3-astra-floor-high) |
 | Review-level triage | `gpt-6.1-sol` at `medium`, prompt `risk-triage-v2`; any failure is model-high | [risk-triage](#risk-triage) |
 | `parent-reasoning-effort` | `high` | [parent-model](#parent-model), [parent-model-risk-gated](#parent-model-risk-gated) |
 | Child threads open at once | `2` | [child-thread-cap](#child-thread-cap) |
@@ -53,6 +53,77 @@ decision entry behind it.
 
 Newest first. Each entry gives the question, the evidence, the decision, and
 what would reopen it.
+
+### gpt-6-3-astra-floor-high
+
+**2026-12-12.** Owner decision, without a new evaluation run. Can floor-high
+use `gpt-6.3-astra` for its recall if the noise is handled where it is
+published, rather than by asking the model to find less?
+
+- Evidence, from [gpt-6-3-astra](#gpt-6-3-astra) (blind-graded, 17 held-out
+  PRs, floor-high, both arms under the provider's model catalog):
+  `gpt-6.3-astra` found 19 known defects against 10 and 14 must-fix findings
+  against 7, at $8.72 against $9.98 per review, with a median of 10.3 minutes
+  against 5.1. It raised 5.12 findings per review, 1.94 of them not worth
+  raising.
+- `gpt-6.3-astra` failed its declared rule on noise and simulated blocks.
+  That rule measured publishing policy more than the model: every finding
+  became an inline thread, one consumer lands a PR only with 0 unresolved
+  threads, the simulated block used the [edge-case-gate](#edge-case-gate)
+  rule, and the 16% block bar also rejected `astra6-cat` (18%).
+- Replay of the graded `gpt-6.3-astra` findings under the rules below, at no
+  model cost: 0.71 inline threads per review (9 of the 12 threads must-fix);
+  5 of 17 PRs blocked, 1 of them wrongly (2 under
+  [edge-case-gate](#edge-case-gate)); 2.71 advisory findings per review
+  listed in the summary; 1.71 nits per review collapsed, which holds 23 of
+  the 33 findings not worth raising and no must-fix finding. The other 10
+  (0.59 per review) stay visible as advisory findings or threads.
+- Two independent second opinions (`gpt-6.3-astra` at `xhigh`, Fable 5.2 at
+  `high`) agree on this shape: ship the model, change presentation and the
+  gate, no P2 cap, no instruction to leave edge cases out.
+- Decision: all five changes, in one PR:
+  1. Catalog: the provider's `/models` response, already fetched as a
+     reachability probe, is saved to a private file and passed as
+     `-c model_catalog_json=<file>` to every parent invocation (first run,
+     retries, resume, incremental rounds), with its sha256 logged. A catalog
+     that does not list the parent model fails the review; a response that
+     is not a catalog is not passed, with a warning. Children run inside the
+     parent's process and share its catalog; focused and rules workers keep
+     `gpt-6.1-sol` with Codex's built-in metadata. Codex stays 0.169.1.
+  2. Model: floor-high moves to `gpt-6.3-astra`; reasoning, workers and the
+     2-round cap are unchanged.
+  3. Gate: a finding's risk blocks when it is P0 and not `theoretical`, or
+     P1, not `theoretical`, with `high` or `medium` likelihood. A
+     `normal_path` P1 of `low` or `unknown` likelihood is now advisory.
+     `AUTHOR_DECISION` and `FOLLOW_UP` keep their behaviour relative to risk.
+     Projections published under [edge-case-gate](#edge-case-gate) still
+     verify on read.
+  4. Presentation, hosted and local: inline threads only for blocking
+     findings, chosen from the settled ledger by stable ID. The summary
+     replaces the model's findings list with the ledger's: blocking
+     findings, then advisory findings, then a collapsed "Nits and uncommon
+     cases (optional)" section with every P2 of `low` or `unknown`
+     likelihood and every `theoretical` finding. Every finding stays in the
+     ledger.
+  5. Prompt: duplication, one-off helpers and missing propagation are raised
+     only with a concrete cost to users or maintainers, otherwise P2 `low`;
+     the reviewer states what someone loses, how often the full trigger
+     occurs and what recovery costs; each likelihood value is defined; a P2
+     of `low` or `unknown` likelihood is reported as a nit, not dropped.
+- Accepted risks, not measured: a defect on a `normal_path` P1 rated `low`
+  or `unknown` merges with an advisory finding. The model-high and normal
+  `gpt-6.1-sol` parents also run under the provider's catalog now, which
+  [gpt-6-3-astra](#gpt-6-3-astra) could not separate from run-to-run
+  variation. The prompt calibration was not evaluated; it is its own commit
+  so it can be reverted alone.
+- After-check, one week of production on every consumer: block rate, wrong
+  blocks, inline threads and nits per review, failed reviews (the
+  evaluation saw one stream failure on both attempts) and cost per review.
+- Rollback: revert the consumer pin to the previous engine commit.
+- Reopen when the after-check shows a wrong-block rate above the replay's 1
+  in 17, more failed reviews or a higher cost per review than before the switch,
+  when a merged PR ships a defect that an advisory P1 or a nit had
+  described, or when the owner asks.
 
 ### roles-screen
 
@@ -157,6 +228,8 @@ model, one sample, with the rule fixed before the run.
     the catalog's base instructions.
 - Decision: floor-high stays `gpt-6-astra`. No engine change; the catalog
   change is not merged.
+- Superseded the same day by
+  [gpt-6-3-astra-floor-high](#gpt-6-3-astra-floor-high).
 - Reopen when a noise control (a prompt or a gate) brings `gpt-6.3-astra`
   noise and simulated blocks within the bars without losing its recall, when
   production shows missed bugs that it would have caught, or when a newer
