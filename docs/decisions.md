@@ -54,6 +54,44 @@ decision entry behind it.
 Newest first. Each entry gives the question, the evidence, the decision, and
 what would reopen it.
 
+### roles-screen
+
+**2026-12-12.** Owner-approved screen, rule recorded before the run. Should the
+model-high or normal parent move from `gpt-6.1-sol` to `gpt-6.3-astra` at
+lower reasoning, or to `gpt-6.2-sol`?
+[gpt-6-3-astra](#gpt-6-3-astra) found `gpt-6.3-astra` at `high` to catch about
+twice the known defects and must-fix findings of `gpt-6-astra`; the lower
+levels were not tested.
+
+- Set: the held-out set from [gpt-6-2-models](#gpt-6-2-models) (18 PRs, 38
+  known defects), parent only, 1 sample, with the heads, rule packs, prompt
+  (`653299e`), Codex 0.169.1 and pinned model catalog of
+  [gpt-6-3-astra](#gpt-6-3-astra).
+- Arms, the model and reasoning the only differences within a level:
+  - model-high setting (child threads on): `gpt-6.1-sol` at `high`,
+    `gpt-6.2-sol` at `high`, `gpt-6.3-astra` at `medium`;
+  - normal setting (no child threads): `gpt-6.1-sol` at `medium`,
+    `gpt-6.2-sol` at `medium`, `gpt-6.3-astra` at `low`.
+- Grading: blind, cross-family Claude graders; all arms' findings pooled per
+  PR; the validity and importance axes of [importance-bar](#importance-bar).
+- Blocking is scored under the rule shipped with GPT-6.3 Astra at floor-high:
+  a P0 that is not `theoretical`, or a P1 that is not `theoretical` with
+  `high` or `medium` likelihood. A wrongly blocked PR is one blocked with no
+  blocking finding graded must-fix.
+- Rule, per level, against that level's `gpt-6.1-sol` arm on the same PRs. A
+  candidate replaces it only if it:
+  - finds at least 1.5 times as many must-fix findings, and at least 3 more;
+  - wrongly blocks at most 1 more PR;
+  - costs at most 3 times as much per review (list price, children
+    included);
+  - has a median time at most twice as long.
+
+  If both candidates pass, the one with more must-fix findings moves; on a
+  tie, the cheaper one.
+- Cost ceiling: 5,000 credits for the six arms, retries included. Cases run
+  most-defects first with all six arms per case, so a stop cuts the same
+  cases from every arm; the result records what ran.
+
 ### gpt-6-3-astra
 
 **2026-12-12.** GPT-6.3 Astra was released. Should floor-high move from
