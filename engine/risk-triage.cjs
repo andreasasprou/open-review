@@ -22,11 +22,11 @@ const REASONING_EFFORT = "medium";
 const PROMPT_VERSION = "risk-triage-v2";
 const PROMPT = fs.readFileSync(path.join(__dirname, "risk-triage-prompt.txt"), "utf8");
 const TIMEOUT_MS = 60 * 1000;
-// What each level runs (decision gpt-6-2-rollback). The floor-high parent
+// What each level runs (decisions gpt-6-2-rollback, gpt-6-3-astra-floor-high). The floor-high parent
 // reviews at most `roundCap.rounds` rounds of one PR; the local runner gives
 // later rounds the cap's model and effort (decision astra-round-cap).
 const LEVELS = {
-  "floor-high": { parentModel: "gpt-6-astra", reasoning: null, workers: 2, rulesWorker: true, helpers: true,
+  "floor-high": { parentModel: "gpt-6.3-astra", reasoning: null, workers: 2, rulesWorker: true, helpers: true,
     roundCap: { rounds: 2, parentModel: "gpt-6.1-sol", reasoning: "high" } },
   "model-high": { parentModel: "gpt-6.1-sol", reasoning: "high", workers: 0, rulesWorker: true, helpers: true, roundCap: null },
   normal: { parentModel: "gpt-6.1-sol", reasoning: "medium", workers: 0, rulesWorker: false, helpers: false, roundCap: null },

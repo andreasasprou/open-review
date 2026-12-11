@@ -107,7 +107,7 @@ test("the review level asks the triage model only when the paths do not decide",
   const sensitive = commit({ "db/migrations/001_add.sql": "alter table t add c int;\n" });
   const floor = await level(sensitive, stub(answer("normal")));
   assert.deepEqual([floor.level, floor.parentModel, floor.workers, floor.floorPaths, floor.triage, floor.roundCap],
-    ["floor-high", "gpt-6-astra", 2, ["db/migrations/001_add.sql"], null, { rounds: 2, parentModel: "gpt-6.1-sol", reasoning: "high" }]);
+    ["floor-high", "gpt-6.3-astra", 2, ["db/migrations/001_add.sql"], null, { rounds: 2, parentModel: "gpt-6.1-sol", reasoning: "high" }]);
   assert.equal(calls.length, before, "the model never sees a floor-high PR");
 });
 
