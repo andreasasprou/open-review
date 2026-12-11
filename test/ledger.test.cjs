@@ -906,6 +906,37 @@ test("local settlement keeps prior findings when the model emits no new findings
 	assert.equal(result.ledger.open_findings[0].stable_id, "OR-1");
 });
 
+// Decision gpt-6-3-astra-floor-high: only blocking findings get inline threads; the summary
+// lists advisory findings, then nits collapsed, and the ledger keeps every finding.
+test("local settlement threads only blockers and collapses nits in the summary", () => {
+	const { buildLocalSettlement } = require("../engine/local-settlement.cjs");
+	const findings = [
+		modelFinding({ stable_id: "OR-1", title: "Blocks", where: "src/a.ts:1" }),
+		modelFinding({ stable_id: "OR-2", severity: "P2", likelihood: "medium", title: "Advisory P2", where: "src/a.ts:2" }),
+		modelFinding({ stable_id: "OR-3", likelihood: "low", title: "Unlikely P1", where: "src/a.ts:3" }),
+		modelFinding({ stable_id: "OR-4", severity: "P2", likelihood: "unknown", title: "Unknown P2", where: "src/a.ts:4" }),
+		modelFinding({ stable_id: "OR-5", reachability: "theoretical", title: "Theoretical P1", where: "src/a.ts:5" }),
+	];
+	const result = buildLocalSettlement({ output: {
+		review_markdown: "## Verdict: BLOCK\n\n### Findings\n- The model's own list.\n\n### Risks Not Raised\n- None.",
+		state: { last_reviewed_head_sha: B }, new_findings: findings, prior_issue_evaluations: [],
+		inline_comments: findings.map((finding, index) => ({ issue_id: finding.stable_id, file: "src/a.ts", line: index + 1,
+			start_line: null, title: finding.title, body: "Why.", category: "correctness", suggestion: null })) },
+		patch: "diff --git a/src/a.ts b/src/a.ts\n+++ b/src/a.ts\n@@ -0,0 +1,5 @@\n+1\n+2\n+3\n+4\n+5\n" });
+	assert.deepEqual(result.mergeGate.blockingIssueIds, ["OR-1"]);
+	assert.deepEqual(result.inline.comments.map((comment) => comment.line), [1]);
+	assert.equal(result.ledger.open_findings.length, 5);
+	assert.equal(result.reviewMarkdown, [
+		"## Verdict: BLOCK", "", "### Findings", "",
+		"**Blocks merge (1)**", "- **P1 OR-1: Blocks** — A normal request is lost. (src/a.ts:1)", "",
+		"**Advisory (2)**", "- **P2 OR-2: Advisory P2** — A normal request is lost. (src/a.ts:2)",
+		"- **P1 OR-3: Unlikely P1** — A normal request is lost. (src/a.ts:3)", "",
+		"<details>", "<summary>Nits and uncommon cases (optional)</summary>", "",
+		"- P2 OR-4: Unknown P2 (src/a.ts:4)", "- P1 OR-5: Theoretical P1 (src/a.ts:5)", "", "</details>", "",
+		"### Risks Not Raised", "- None.",
+	].join("\n"));
+});
+
 // Decision converge-after-block: a deferral survives later pushes unless its cited code changes.
 test("a deferral survives an unrelated push and reopens when its cited code changes", () => {
 	const defer = { stable_id: "OR-1", kind: "DEFER_FOLLOW_UP", invariant: "Track it", scope: "This PR",

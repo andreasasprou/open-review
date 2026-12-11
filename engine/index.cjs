@@ -7,7 +7,7 @@ const { execFileSync } = require("node:child_process");
 const { recordCaughtError, requireCaughtErrorDiagnosticRecorder } = require("./diagnostics-runtime.cjs");
 const path = require("node:path");
 const { spansForPath } = require("./location-spans.cjs");
-const { foldReview, isMergeBlocker: isLedgerMergeBlocker, outsideChangedFiles, riskBlocks } = require("./ledger/projection.cjs");
+const { foldReview, isMergeBlocker: isLedgerMergeBlocker, isNit, outsideChangedFiles, riskBlocks } = require("./ledger/projection.cjs");
 const { postResults: publishLedger } = require("./ledger/publisher.cjs");
 
 // Reviews scoped to what changed since the prior settlement: an incremental
@@ -139,6 +139,37 @@ function formatMergeGateSummary(gate, verdict, outside = []) {
 		lines.push(`Advisory, outside the changed files: ${outside.map((finding) => finding.stable_id).join(", ")}`);
 	lines.push(`Model verdict (display only): \`${verdict}\``);
 	return lines.join("\n");
+}
+
+// Only a blocking finding gets an inline thread (decision
+// gpt-6-3-astra-floor-high); the summary lists every other finding.
+function blockingInlineComments(inlineComments, mergeGate) {
+	const blocking = new Set(mergeGate.blockingIssueIds);
+	return inlineComments.filter((comment) => blocking.has(comment.issue_id));
+}
+
+// The ledger's open findings in place of the model's own "### Findings" list,
+// so each finding shows once: blocking findings, then advisory findings, then
+// nits in a collapsed section, one line each (decision gpt-6-3-astra-floor-high).
+function withLedgerFindings(reviewMarkdown, findings) {
+	const text = (value, max) => truncateText(String(value ?? "").replace(/\s+/g, " "), max);
+	const item = (finding) => `- **${finding.severity} ${finding.stable_id}: ${text(finding.title, 200)}** — ${text(finding.failure_scenario, 300)} (${text(finding.where, 200)})`;
+	const blocking = findings.filter(isLedgerMergeBlocker);
+	const nits = findings.filter(isNit);
+	const advisory = findings.filter((finding) => !blocking.includes(finding) && !nits.includes(finding));
+	const section = ["### Findings"];
+	if (findings.length === 0) section.push("- None.");
+	if (blocking.length > 0) section.push("", `**Blocks merge (${blocking.length})**`, ...blocking.map(item));
+	if (advisory.length > 0) section.push("", `**Advisory (${advisory.length})**`, ...advisory.map(item));
+	if (nits.length > 0) section.push("", "<details>", "<summary>Nits and uncommon cases (optional)</summary>", "",
+		...nits.map((finding) => `- ${finding.severity} ${finding.stable_id}: ${text(finding.title, 200)} (${text(finding.where, 200)})`),
+		"", "</details>");
+	const lines = String(reviewMarkdown).split("\n");
+	const start = lines.findIndex((line) => line.trim() === "### Findings");
+	if (start < 0) return `${String(reviewMarkdown).trimEnd()}\n\n${section.join("\n")}`;
+	const next = lines.findIndex((line, index) => index > start && /^#{1,3} /.test(line));
+	const end = next < 0 ? lines.length : next;
+	return [...lines.slice(0, start), ...section, ...(next < 0 ? [] : [""]), ...lines.slice(end)].join("\n");
 }
 
 function buildIssueSeverityMap(reviewState) {
@@ -2041,17 +2072,22 @@ async function postResults({ recorder,
 		);
 	}
 	let activeInlineReviewIds = normalizeActiveInlineReviewIds(previousState);
+	const allInlineCount = inlineComments.length;
+	inlineComments = blockingInlineComments(inlineComments, mergeGate);
+	if (inlineComments.length < allInlineCount) {
+		log(`Inline comments: ${allInlineCount - inlineComments.length} on non-blocking findings left to the summary`);
+	}
 
 	// Append metadata footer to review body. The gate banner leads so the posted
 	// comment agrees with the check run even when the model's verdict word does not.
 	const footer = buildMetadataFooter(metadata);
-	const ledgerSummary = ledgerCandidate ? `\n\n### Ledger findings (${ledgerCandidate.open_findings.length})\n${ledgerCandidate.open_findings.map((finding) => `- **${finding.severity} ${finding.stable_id}: ${finding.title}** — ${finding.failure_scenario} (${finding.where})`).join("\n") || "- None."}` : "";
 	const ledgerWarnings = ledgerCandidate?.warnings.length ? `\n\n### Ledger warnings\n${ledgerCandidate.warnings.map((warning) => `- ${warning}`).join("\n")}` : "";
 	// A full review judges the whole pull request, so its callouts replace the earlier ones.
 	const reviewBodyWithCallouts = SCOPED_REVIEW_MODES.has(metadata.reviewMode)
 		? carryCallouts(reviewBody, readPreviousReview(outputDir), reviewNumber) : reviewBody;
+	const visibleReviewBody = ledgerCandidate ? withLedgerFindings(reviewBodyWithCallouts, ledgerCandidate.open_findings) : reviewBodyWithCallouts;
 	const gateSummary = formatMergeGateSummary(mergeGate, verdict, outside);
-	const bodyBeforeWorkers = `> ${gateSummary.split("\n").join("\n> ")}\n\n${formatRulesChangedNote(metadata)}${reviewBodyWithCallouts}${ledgerSummary}`;
+	const bodyBeforeWorkers = `> ${gateSummary.split("\n").join("\n> ")}\n\n${formatRulesChangedNote(metadata)}${visibleReviewBody}`;
 	const bodyAfterWorkers = `${ledgerWarnings}${footer}`;
 	const focusedWorkers = readFocusedWorkers(outputDir);
 	const focusedSection = renderFocusedWorkerSection(focusedWorkers, ledgerCandidate?.open_findings || [],
@@ -2328,6 +2364,8 @@ module.exports = {
 	deriveMergeGate,
 	verdictImpliedGate,
 	formatMergeGateSummary,
+	blockingInlineComments,
+	withLedgerFindings,
 	parseCommand,
 	postResults,
 	readFocusedWorkers,

@@ -1396,6 +1396,8 @@ if [ "$CODEX_EXIT_CODE" -eq 0 ] && [ -s "$OUTPUT_JSON" ]; then
   MERGE_GATE_SUMMARY="$(jq -r '.mergeGateSummary' "$SETTLEMENT_JSON")"
   STATUS_STATE="$(jq -r '.statusState' "$SETTLEMENT_JSON")"
   STATUS_DESCRIPTION="$(jq -r '.statusDescription' "$SETTLEMENT_JSON")"
+  # The review with the ledger's findings in place of the model's own list.
+  REVIEW_MARKDOWN="$(jq -r '.reviewMarkdown' "$SETTLEMENT_JSON")"
 
   write_settlement_body() {
     local include_focused="$1"

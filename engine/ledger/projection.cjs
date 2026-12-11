@@ -152,6 +152,13 @@ function isMergeBlocker(finding) {
   return finding.disposition !== "FOLLOW_UP" && riskBlocks(finding);
 }
 
+// A nit is listed in one line in a collapsed summary section: a P2 of low or
+// unknown likelihood, or any theoretical finding. It never blocks.
+function isNit(finding) {
+  return finding.reachability === "theoretical" ||
+    (finding.severity === "P2" && ["low", "unknown"].includes(finding.likelihood));
+}
+
 // Projections published under edge-case-gate also blocked a normal-path P1 of
 // any likelihood.
 function wasEdgeCaseGateBlocker(finding) {
@@ -2364,6 +2371,7 @@ module.exports = {
   deriveCandidateSettlement,
   formatProjectionComment,
   isMergeBlocker,
+  isNit,
   isProposedFollowUp,
   outsideChangedFiles,
   riskBlocks,
