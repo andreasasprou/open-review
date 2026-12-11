@@ -24,7 +24,7 @@ decision entry behind it.
 
 | Setting | Value | Decision |
 | --- | --- | --- |
-| `parent-model` | `auto`: review level (floor-high `gpt-6-astra`, locally for at most 2 settled rounds and then `gpt-6.1-sol` at `high`; model-high `gpt-6.1-sol` at `high`; normal `gpt-6.1-sol` at `medium`, no child threads) | [risk-triage](#risk-triage), [astra-round-cap](#astra-round-cap), [gpt-6-2-rollback](#gpt-6-2-rollback) |
+| `parent-model` | `auto`: review level (floor-high `gpt-6-astra`, locally for at most 2 settled rounds and then `gpt-6.1-sol` at `high`; model-high `gpt-6.1-sol` at `high`; normal `gpt-6.1-sol` at `medium`, no child threads) | [risk-triage](#risk-triage), [astra-round-cap](#astra-round-cap), [gpt-6-2-rollback](#gpt-6-2-rollback), [gpt-6-3-astra](#gpt-6-3-astra) |
 | Review-level triage | `gpt-6.1-sol` at `medium`, prompt `risk-triage-v2`; any failure is model-high | [risk-triage](#risk-triage) |
 | `parent-reasoning-effort` | `high` | [parent-model](#parent-model), [parent-model-risk-gated](#parent-model-risk-gated) |
 | Child threads open at once | `2` | [child-thread-cap](#child-thread-cap) |
@@ -53,6 +53,78 @@ decision entry behind it.
 
 Newest first. Each entry gives the question, the evidence, the decision, and
 what would reopen it.
+
+### gpt-6-3-astra
+
+**2026-12-12.** GPT-6.3 Astra was released. Should floor-high move from
+`gpt-6-astra` to `gpt-6.3-astra`? This was a light evaluation: one new
+model, one sample, with the rule fixed before the run.
+
+- Setup finding: under the engine's provider settings (a custom provider
+  with `requires_openai_auth=false`), Codex 0.169.1 has no metadata for
+  `gpt-6.3-astra`. It warns that it is using fallback metadata and gives the
+  parent its generic base instructions instead of the GPT-6 ones. Codex
+  0.177.1 behaves the same, so a CLI upgrade does not fix it. Passing the
+  provider's model catalog with `-c model_catalog_json=<file>` does, on both
+  versions. A catalog replaces Codex's built-in settings for every model, so
+  both arms ran under one pinned catalog file, through an evaluation-only
+  engine change that is not merged.
+- Set: the held-out set from [gpt-6-2-models](#gpt-6-2-models) (18 PRs, 38
+  known defects), parent only, 1 sample, with the heads, rule packs, prompt
+  (`653299e`) and Codex 0.169.1 of [importance-bar](#importance-bar), at the
+  floor-high setting. Both arms ran at the same time, at most 4 reviews at
+  once.
+- Arms: `astra6-cat` (`gpt-6-astra`) and `astra63-cat` (`gpt-6.3-astra`),
+  both with the catalog. The model is the only difference.
+- Grading: blind, cross-family Claude graders; both arms' findings pooled per
+  PR; the validity and importance axes and the measures of
+  [importance-bar](#importance-bar).
+- Rule: move floor-high to `gpt-6.3-astra` only if `astra63-cat`:
+  - finds at least 12 known defects (`yes` only; the `astra6` count in
+    [importance-bar](#importance-bar));
+  - has noise per review at most 0.25;
+  - has a simulated block rate at most 16% and no simulated false block;
+  - costs at most $7.17 per review (the `astra6` cost in
+    [importance-bar](#importance-bar)). Before the run results, the cost bar
+    was proposed to become the `astra6-cat` cost in this run, because the
+    catalog changes both arms; that was not ruled on, so both are shown.
+- Cost ceiling: 9,000 credits for the two arms. Spent: 8,061.
+- Protocol note: the rule was fixed in private evaluation notes before the
+  run, but this entry was written after it. The protocol asks for the entry
+  first.
+- Result, 2026-12-12. One `astra63-cat` review failed on both attempts: the
+  response stream closed before completion, 5 reconnects in a row, about 3
+  minutes in. The other `gpt-6.3-astra` reviews, including the next one, ran
+  normally. That PR is dropped from both arms, which leaves 17 PRs and 37
+  known defects. Cost is list price per review, children included. Times are
+  comparable only between these two arms:
+
+  | Arm | Known (of 37) | Findings per review | Worth per review | Must fix | Noise per review | Simulated block | Simulated false block | Median minutes | Cost |
+  |---|---|---|---|---|---|---|---|---|---|
+  | `astra6-cat` | 10 | 1.59 | 1.41 | 7 | 0.18 | 18% | 0% | 5.1 | $9.98 |
+  | `astra63-cat` | 19 | 5.12 | 3.18 | 14 | 1.94 | 35% | 12% | 10.3 | $8.72 |
+
+  - The rule fails. Known defects pass (19; the bar is 12). Noise fails
+    (1.94; the bar is 0.25). Simulated blocks fail (35% with 2 false blocks;
+    the bar is 16% and none). Cost fails the $7.17 bar and passes against
+    `astra6-cat` ($9.98).
+  - `gpt-6.3-astra` finds about twice the known defects and twice the
+    must-fix findings, but 38% of its findings (33 of 87) are edge cases the
+    graders would not raise. That is the pattern that got the GPT-6.2
+    parents rolled back ([gpt-6-2-rollback](#gpt-6-2-rollback)).
+  - Over all 18 PRs, `astra6-cat` cost 1.34 times the
+    [importance-bar](#importance-bar) `astra6` ($9.60 against $7.17), and it
+    blocked 18% of reviews against 11%. With one
+    sample each, run-to-run variation cannot be separated from the effect of
+    the catalog's base instructions.
+- Decision: floor-high stays `gpt-6-astra`. No engine change; the catalog
+  change is not merged.
+- Reopen when a noise control (a prompt or a gate) brings `gpt-6.3-astra`
+  noise and simulated blocks within the bars without losing its recall, when
+  production shows missed bugs that it would have caught, or when a newer
+  model arrives. Switching to any model that Codex 0.169.1 has no metadata
+  for first needs the engine to pass the provider's model catalog, in its
+  own change.
 
 ### importance-bar
 
