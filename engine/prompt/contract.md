@@ -54,6 +54,12 @@ For each finding, fill every schema field. Preserve the complete risk chain:
 and `evidence`. `affected_lifecycle_planes` is a string array using the
 repository's rule pack when it defines a taxonomy; otherwise use `[]`.
 
+`likelihood`: `high`: ordinary use hits it within a week. `medium`: some user
+or run hits it within a release. `low`: needs an unusual input, timing or
+configuration. `unknown`: say what evidence is missing. A P2 with `low` or
+`unknown` likelihood is published as a one-line nit without a thread. Report
+it anyway; do not raise likelihood to get a thread.
+
 `FIX_IN_PR` proposes repair of an approved invariant. Set
 `autonomous_eligibility: YES` only for a bounded local repair. `AUTHOR_DECISION`
 requests an owner choice and must be `NO`. `FOLLOW_UP` proposes deferred work and

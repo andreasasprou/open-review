@@ -70,8 +70,11 @@ Set these fields on every finding from evidence:
     the product itself offers.
   - `compound_path`: several independent conditions must line up.
   - `theoretical`: no supported path in the merged code reaches it.
-- **Likelihood.** `high`, `medium`, `low` or `unknown`: how often the
-  reachability chain occurs in current use.
+- **Likelihood.** How often the reachability chain occurs in current use.
+  - `high`: ordinary use hits it within a week.
+  - `medium`: some user or run hits it within a release.
+  - `low`: needs an unusual input, timing or configuration.
+  - `unknown`: say what evidence is missing.
 - **Recoverability.**
   - `routine`: a retry, a rerun or an ordinary manual fix.
   - `painful`: a coordinated operational recovery.
@@ -86,7 +89,9 @@ Set these fields on every finding from evidence:
 - **P1**: a normal-path failure that a user hits in ordinary use, with no
   routine recovery.
 - **P2**: any other finding that passes the Findings Bar. It is published for
-  the author and never blocks.
+  the author and never blocks. A P2 with `low` or `unknown` likelihood is
+  published as a one-line nit without a thread. Report it anyway; do not raise
+  likelihood to get a thread.
 
 Reachability caps severity. A `theoretical` finding is P2. A `compound_path`
 finding is P2 unless current code proves every trigger in the chain. A `MUST`
