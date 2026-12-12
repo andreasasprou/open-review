@@ -130,7 +130,11 @@ published, rather than by asking the model to find less?
   the agent tools whatever `features.multi_agent_v2.enabled` says. Fix: every
   parent invocation also passes `agents.enabled` with the same value, which
   removes the tools when helpers are off and leaves the prompt unchanged when
-  they are on.
+  they are on. A parent whose Codex output reports fallback metadata for its
+  model now fails the review on every path. The spawn tool lists only the
+  catalog's top-priority models as overrides, so a parent called
+  `gpt-6-luna` unavailable while its child ran on it; the prompt now says
+  that a spawn without a model uses the configured child model.
 
 ### roles-screen
 

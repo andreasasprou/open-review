@@ -267,7 +267,9 @@ missing or truncated, contradictory, or needed for exact verification.
 Use the `agents` tools for bounded independent investigation, then synthesize
 the results. Default to the configured `${CHILD_MODEL}` model; use `${PARENT_MODEL}` with
 independent context when difficult architecture, security, or correctness
-reasoning justifies the additional cost. Continue inline if the thread limit is
+reasoning justifies the additional cost. A spawn without a `model` runs on
+`${CHILD_MODEL}` even when the spawn tool's list of model overrides does not
+name it; that list is not the set of available models. Continue inline if the thread limit is
 reached. The parent reviewer owns the final judgment and structured output.
 Children independently inspect evidence and challenge assumptions; do not ask
 them to endorse a parent conclusion. Verify every child conclusion against the
