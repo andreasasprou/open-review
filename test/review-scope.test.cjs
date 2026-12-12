@@ -376,6 +376,11 @@ test("the local runner finds the saved ledger only of the run that published the
 	assert.equal(settledLedger({ root, settlement: { url: "https://example.test/c/9", head } }), path.join(runDir, "local-settlement.json"));
 	assert.equal(settledLedger({ root, settlement: { url: "https://example.test/c/8", head } }), null);
 	assert.equal(settledLedger({ root, settlement: { url: "https://example.test/c/9", head: "d".repeat(40) } }), null);
+	// Decision gpt-6-3-astra-floor-high: a BLOCK saved under edge-case-gate, now advisory, is still used.
+	fs.writeFileSync(path.join(runDir, "local-settlement.json"), JSON.stringify({ mergeGate: { status: "BLOCK" },
+		ledger: { review_target: { head_sha: head }, open_findings: [{ stable_id: "OR-1", severity: "P1", reachability: "normal_path", likelihood: "low" }],
+			closed_findings: [], prior_issue_evaluations: [] } }));
+	assert.equal(settledLedger({ root, settlement: { url: "https://example.test/c/9", head } }), path.join(runDir, "local-settlement.json"));
 });
 
 test("the local runner carries a blocked settlement's open findings to a rerun head", (t) => {

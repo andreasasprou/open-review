@@ -844,6 +844,24 @@ test("a malformed conflicting P0 reassessment retains the prior blocker", () => 
 		checkIdentity: checkIdentity(B), summaryCommentId: 100 }).conclusion, "block");
 });
 
+test("a conflict raised to a reachable P0 keeps the likelihood the model reported", () => {
+	const folded = foldReview({ output: { new_findings: [], prior_issue_evaluations: [
+		{ stable_id: "OR-1", result: "still_open", finding: modelFinding({ severity: "P2" }) },
+		{ stable_id: "OR-1", result: "still_open", finding: modelFinding({ severity: "P0", likelihood: "low" }) },
+	] }, target: target(B), priorProjection: published(modelFinding({ severity: "P2" })) });
+	assert.deepEqual([folded.open_findings[0].severity, folded.open_findings[0].likelihood], ["P0", "low"]);
+	assert.equal(settlement(folded.open_findings).conclusion, "block");
+});
+
+test("an advisory finding recovered from an unknown evaluation survives the new-finding cap", () => {
+	const blockers = Array.from({ length: 25 }, (_, index) => modelFinding({ stable_id: `OR-${index + 1}` }));
+	const folded = foldReview({ output: { new_findings: blockers, prior_issue_evaluations: [
+		{ stable_id: "OR-26", result: "still_open", finding: modelFinding({ stable_id: "OR-26", likelihood: "low" }) },
+	] }, target: target(B), priorProjection: null });
+	assert.equal(folded.open_findings.length, 26);
+	assert.ok(folded.open_findings.some((finding) => finding.stable_id === "OR-26"));
+});
+
 test("a conflicting reassessment with an inconsistent nested ID retains the prior blocker", () => {
 	const prior = published();
 	const folded = foldReview({ output: { new_findings: [], prior_issue_evaluations: [
