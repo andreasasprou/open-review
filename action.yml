@@ -1384,13 +1384,20 @@ runs:
         # The loop already judged the final attempt; reuse its verdict rather
         # than re-deriving one from a file nothing has touched since. A parent
         # that ran on Codex's fallback model metadata never publishes a review.
+        # Only Codex's own error event counts, not quoted text in a command
+        # output or message. Earlier attempts need no check: a retry is a fresh
+        # session with the same model and config, and publishes only its own
+        # artifact.
         REVIEW_GENERATED=false
         PARENT_FALLBACK_METADATA=false
-        if grep -qF "Model metadata for \`$CODEX_MODEL\` not found" "$REVIEW_TMP/codex-output.json"; then
+        if jq -R -e --arg prefix "Model metadata for \`$CODEX_MODEL\` not found" \
+          'fromjson? | select(.type == "item.completed" and .item.type == "error" and (.item.message | strings | startswith($prefix)))' \
+          "$REVIEW_TMP/codex-output.json" >/dev/null 2>&1; then
           PARENT_FALLBACK_METADATA=true
         fi
         if [ "$PARENT_FALLBACK_METADATA" = "true" ]; then
           echo "review_generated=false" >> "$GITHUB_OUTPUT"
+          echo "failure_reason=fallback_metadata" >> "$GITHUB_OUTPUT"
           echo "::error::Codex ran the parent model $CODEX_MODEL on fallback model metadata; the provider's model catalog must list it"
         elif [ "$CODEX_EXIT_CODE" -eq 0 ] && [ "$REVIEW_ARTIFACT_VALID" = "true" ]; then
           REVIEW_GENERATED=true
@@ -1534,6 +1541,7 @@ runs:
         REVIEW_MODE: ${{ steps.scope.outputs.review_mode }}
         REVIEW_GENERATED: ${{ steps.codex.outputs.review_generated }}
         CODEX_EXIT_CODE: ${{ steps.codex.outputs.exit_code }}
+        CODEX_FAILURE_REASON: ${{ steps.codex.outputs.failure_reason }}
         # The composite action's own result so far (a workflow's job.status).
         JOB_STATUS: ${{ github.action_status }}
         PR_NUMBER: ${{ steps.pr.outputs.number }}
@@ -1702,7 +1710,9 @@ runs:
 
           if (process.env.REVIEW_GENERATED !== 'true') {
             const exitCode = process.env.CODEX_EXIT_CODE;
-            const summary = !exitCode
+            const summary = process.env.CODEX_FAILURE_REASON === 'fallback_metadata'
+              ? 'Codex ran the parent model on fallback model metadata; the provider\'s model catalog must list it.'
+              : !exitCode
               ? 'The review pipeline failed before Codex produced a result.'
               : exitCode === '0'
                 ? 'Codex exited without producing a review artifact.'

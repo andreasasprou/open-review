@@ -1350,7 +1350,11 @@ if [ -n "$CHILDREN_ON_PARENT_MODEL" ]; then
     tee -a "$RUN_DIR/summary.txt" >&2
 fi
 # A parent that ran on Codex's fallback model metadata never settles a review.
-if grep -qF "Model metadata for \`$CODEX_MODEL\` not found" "$CODEX_LOG"; then
+# Only Codex's own error event counts, not quoted text in a command output or
+# message.
+if jq -R -e --arg prefix "Model metadata for \`$CODEX_MODEL\` not found" \
+  'fromjson? | select(.type == "item.completed" and .item.type == "error" and (.item.message | strings | startswith($prefix)))' \
+  "$CODEX_LOG" >/dev/null 2>&1; then
   echo "error: Codex ran the parent model $CODEX_MODEL on fallback model metadata; refusing settlement. Pass a provider whose model catalog lists it." |
     tee -a "$RUN_DIR/summary.txt" >&2
   exit 1
