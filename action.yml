@@ -1150,7 +1150,9 @@ runs:
 
         # One `codex exec` invocation. Sets CODEX_EXIT_CODE / RAW_LOG_STATUS
         # and always returns 0: the caller runs under errexit and owns what a
-        # failed attempt means.
+        # failed attempt means. Without helpers, `agents.enabled=false` removes
+        # the agent tools that model metadata with `multi_agent_version` exposes
+        # even when `features.multi_agent_v2` is off.
         run_codex_attempt() {
           local raw_log="$1"
           local budget_seconds="$2"
@@ -1163,6 +1165,7 @@ runs:
             --model "$CODEX_MODEL" \
             -c 'sandbox_mode="read-only"' \
             -c "features.multi_agent_v2.enabled=$REVIEW_HELPERS" \
+            -c "agents.enabled=$REVIEW_HELPERS" \
             -c 'features.multi_agent_v2.max_concurrent_threads_per_session=2' \
             -c 'features.multi_agent_v2.tool_namespace="agents"' \
             -c 'features.multi_agent_v2.expose_spawn_agent_model_overrides=true' \

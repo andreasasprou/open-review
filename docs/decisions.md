@@ -124,6 +124,13 @@ published, rather than by asking the model to find less?
   in 17, more failed reviews or a higher cost per review than before the switch,
   when a merged PR ships a defect that an advisory P1 or a nit had
   described, or when the owner asks.
+- Finding after merge, 2026-12-12: normal-level parents (no child threads)
+  still spawned children. Model metadata with `multi_agent_version`, in the
+  provider's catalog and in Codex 0.169.1's built-in metadata alike, exposes
+  the agent tools whatever `features.multi_agent_v2.enabled` says. Fix: every
+  parent invocation also passes `agents.enabled` with the same value, which
+  removes the tools when helpers are off and leaves the prompt unchanged when
+  they are on.
 
 ### roles-screen
 

@@ -433,6 +433,21 @@ test('the parent opens at most two child threads, hosted and local', () => {
   }
 });
 
+// Model metadata with `multi_agent_version` exposes the agent tools whatever
+// features.multi_agent_v2 says; agents.enabled=false removes them.
+test('every parent Codex invocation turns the agent tools off with the helpers, hosted and local', () => {
+  const local = readFileSync(resolve(__dirname, '../engine/run-local.sh'), 'utf8');
+  const invocations = (text, start) => text.split(start).slice(1).map((rest) => rest.split('- < .codex-ci/review-prompt.md')[0]);
+  const blocks = [
+    ...invocations(local, 'run_codex_exec \\\n'),
+    ...invocations(action, 'codex "${CODEX_MODE_ARGS[@]}" \\\n'),
+  ];
+  assert.equal(blocks.length, 3);
+  for (const block of blocks) {
+    assert.match(block, /-c "features\.multi_agent_v2\.enabled=\$REVIEW_HELPERS" \\\n\s+-c "agents\.enabled=\$REVIEW_HELPERS" \\\n/);
+  }
+});
+
 test('every parent Codex invocation drops the skill list, hosted and local', () => {
   const local = readFileSync(resolve(__dirname, '../engine/run-local.sh'), 'utf8');
   // From the Codex command to its prompt on stdin; children share this session's config.

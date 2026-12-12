@@ -1198,6 +1198,9 @@ set +e
 set -o pipefail
 exec 9> >(python3 -u "$ENGINE_DIR/progress-reporter.py" 2>&1 | tee "$PROGRESS_LOG" >&2)
 REPORTER_PID=$!
+# Without helpers, `agents.enabled=false` removes the agent tools that model
+# metadata with `multi_agent_version` exposes even when
+# `features.multi_agent_v2` is off.
 if [ "$STREAM_RAW" = "true" ]; then
   (
     cd "$WORKTREE"
@@ -1213,6 +1216,7 @@ if [ "$STREAM_RAW" = "true" ]; then
         -c "web_search=\"$CODEX_WEB_SEARCH_MODE\"" \
         -c "model_reasoning_effort=\"$CODEX_REASONING\"" \
         -c "features.multi_agent_v2.enabled=$REVIEW_HELPERS" \
+        -c "agents.enabled=$REVIEW_HELPERS" \
         -c 'features.multi_agent_v2.max_concurrent_threads_per_session=2' \
         -c 'features.multi_agent_v2.tool_namespace="agents"' \
         -c 'features.multi_agent_v2.expose_spawn_agent_model_overrides=true' \
@@ -1242,6 +1246,7 @@ else
         -c "web_search=\"$CODEX_WEB_SEARCH_MODE\"" \
         -c "model_reasoning_effort=\"$CODEX_REASONING\"" \
         -c "features.multi_agent_v2.enabled=$REVIEW_HELPERS" \
+        -c "agents.enabled=$REVIEW_HELPERS" \
         -c 'features.multi_agent_v2.max_concurrent_threads_per_session=2' \
         -c 'features.multi_agent_v2.tool_namespace="agents"' \
         -c 'features.multi_agent_v2.expose_spawn_agent_model_overrides=true' \
