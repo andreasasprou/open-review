@@ -1349,6 +1349,12 @@ if [ -n "$CHILDREN_ON_PARENT_MODEL" ]; then
   echo "Warning: child threads ran on the parent model without asking for it (forked spawn): $CHILDREN_ON_PARENT_MODEL" |
     tee -a "$RUN_DIR/summary.txt" >&2
 fi
+# A parent that ran on Codex's fallback model metadata never settles a review.
+if grep -qF "Model metadata for \`$CODEX_MODEL\` not found" "$CODEX_LOG"; then
+  echo "error: Codex ran the parent model $CODEX_MODEL on fallback model metadata; refusing settlement. Pass a provider whose model catalog lists it." |
+    tee -a "$RUN_DIR/summary.txt" >&2
+  exit 1
+fi
 
 if [ "$CODEX_EXIT_CODE" -eq 0 ] && [ -s "$OUTPUT_JSON" ]; then
   REVIEW_MARKDOWN="$(jq -r '.review_markdown // empty' "$OUTPUT_JSON")"

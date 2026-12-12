@@ -1382,9 +1382,17 @@ runs:
         MODEL="${MODEL:-$CODEX_MODEL}"
 
         # The loop already judged the final attempt; reuse its verdict rather
-        # than re-deriving one from a file nothing has touched since.
+        # than re-deriving one from a file nothing has touched since. A parent
+        # that ran on Codex's fallback model metadata never publishes a review.
         REVIEW_GENERATED=false
-        if [ "$CODEX_EXIT_CODE" -eq 0 ] && [ "$REVIEW_ARTIFACT_VALID" = "true" ]; then
+        PARENT_FALLBACK_METADATA=false
+        if grep -qF "Model metadata for \`$CODEX_MODEL\` not found" "$REVIEW_TMP/codex-output.json"; then
+          PARENT_FALLBACK_METADATA=true
+        fi
+        if [ "$PARENT_FALLBACK_METADATA" = "true" ]; then
+          echo "review_generated=false" >> "$GITHUB_OUTPUT"
+          echo "::error::Codex ran the parent model $CODEX_MODEL on fallback model metadata; the provider's model catalog must list it"
+        elif [ "$CODEX_EXIT_CODE" -eq 0 ] && [ "$REVIEW_ARTIFACT_VALID" = "true" ]; then
           REVIEW_GENERATED=true
           echo "review_generated=true" >> "$GITHUB_OUTPUT"
           echo "Review completed in ${DURATION}s across $ATTEMPT attempt(s)"

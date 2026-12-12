@@ -448,6 +448,29 @@ test('every parent Codex invocation turns the agent tools off with the helpers, 
   }
 });
 
+// A parent on Codex's fallback model metadata never publishes or settles a review, hosted and local.
+test('a parent that ran on fallback model metadata fails the review, hosted and local', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'open-review-fallback-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const log = join(root, 'codex-output.json');
+  // The event Codex 0.169.1 writes to its --json stream for a model it has no metadata for.
+  const fallback = (model) => `{"type":"item.completed","item":{"id":"item_0","type":"error","message":"Model metadata for \`${model}\` not found. Defaulting to fallback metadata; this can degrade performance and cause issues."}}\n`;
+  const hostedScript = block('Run Codex', 'run');
+  const hosted = hostedScript.slice(hostedScript.indexOf('PARENT_FALLBACK_METADATA=false'),
+    hostedScript.indexOf('\nfi\n', hostedScript.indexOf('PARENT_FALLBACK_METADATA=false')) + 4) + 'echo "$PARENT_FALLBACK_METADATA"';
+  const localScript = readFileSync(resolve(__dirname, '../engine/run-local.sh'), 'utf8');
+  const start = localScript.indexOf("# A parent that ran on Codex's fallback model metadata");
+  const local = localScript.slice(start, localScript.indexOf('\nfi\n', start) + 4);
+  for (const [body, model, fails] of [[fallback('model-a'), 'model-a', true], [fallback('model-b'), 'model-a', false], ['', 'model-a', false]]) {
+    writeFileSync(log, body);
+    const env = { CODEX_MODEL: model, REVIEW_TMP: root, CODEX_LOG: log, RUN_DIR: root };
+    assert.equal(runShell(hosted, root, env).stdout.trim(), String(fails), `hosted ${model} ${body}`);
+    const result = runShell(local, root, env);
+    assert.equal(result.status, fails ? 1 : 0, `local ${model} ${body}`);
+    if (fails) assert.match(result.stderr, /ran the parent model model-a on fallback model metadata/);
+  }
+});
+
 test('every parent Codex invocation drops the skill list, hosted and local', () => {
   const local = readFileSync(resolve(__dirname, '../engine/run-local.sh'), 'utf8');
   // From the Codex command to its prompt on stdin; children share this session's config.
