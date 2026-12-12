@@ -267,6 +267,9 @@ test("a hosted incremental review leaves a new finding outside the changed files
 	assert.deepEqual(outside.projection.open_findings, []);
 	assert.match(outside.summary, /Merge gate: \*\*PASS\*\*.*\n> Advisory, outside the changed files: OR-2\n> Model verdict/);
 	assert.match(outside.check.output.summary, /Advisory, outside the changed files: OR-2/);
+	// Decision gpt-6-3-astra-floor-high: the outside finding stays visible as advisory, never as blocking.
+	assert.match(outside.summary, /### Findings\n\n\*\*Advisory \(1\)\*\*\n- \*\*P1 OR-2: Lost request\*\*/);
+	assert.doesNotMatch(outside.summary, /Blocks merge/);
 	const unresolved = await round("incremental", "Location unavailable; inspect review evidence.");
 	assert.deepEqual(unresolved.gate.blockingIssueIds, ["OR-2"]);
 	assert.equal(unresolved.projection.conclusion, "block");

@@ -149,16 +149,20 @@ function blockingInlineComments(inlineComments, mergeGate) {
 }
 
 // The ledger's open findings in place of the model's own "### Findings" list,
-// so each finding shows once: blocking findings, then advisory findings, then
-// nits in a collapsed section, one line each (decision gpt-6-3-astra-floor-high).
-function withLedgerFindings(reviewMarkdown, findings) {
+// so each finding shows once: the gate's blocking findings, then advisory
+// findings, then nits in a collapsed section, one line each (decision
+// gpt-6-3-astra-floor-high). `outside`: new findings a scoped review left out
+// of the gate and the ledger; they show as advisory findings or nits.
+function withLedgerFindings(reviewMarkdown, findings, mergeGate, outside = []) {
 	const text = (value, max) => truncateText(String(value ?? "").replace(/\s+/g, " "), max);
 	const item = (finding) => `- **${finding.severity} ${finding.stable_id}: ${text(finding.title, 200)}** — ${text(finding.failure_scenario, 300)} (${text(finding.where, 200)})`;
-	const blocking = findings.filter(isLedgerMergeBlocker);
-	const nits = findings.filter(isNit);
-	const advisory = findings.filter((finding) => !blocking.includes(finding) && !nits.includes(finding));
+	const blockingIds = new Set(mergeGate.blockingIssueIds);
+	const blocking = findings.filter((finding) => blockingIds.has(finding.stable_id));
+	const rest = [...findings.filter((finding) => !blocking.includes(finding)), ...outside];
+	const nits = rest.filter(isNit);
+	const advisory = rest.filter((finding) => !nits.includes(finding));
 	const section = ["### Findings"];
-	if (findings.length === 0) section.push("- None.");
+	if (blocking.length + rest.length === 0) section.push("- None.");
 	if (blocking.length > 0) section.push("", `**Blocks merge (${blocking.length})**`, ...blocking.map(item));
 	if (advisory.length > 0) section.push("", `**Advisory (${advisory.length})**`, ...advisory.map(item));
 	if (nits.length > 0) section.push("", "<details>", "<summary>Nits and uncommon cases (optional)</summary>", "",
@@ -2085,7 +2089,7 @@ async function postResults({ recorder,
 	// A full review judges the whole pull request, so its callouts replace the earlier ones.
 	const reviewBodyWithCallouts = SCOPED_REVIEW_MODES.has(metadata.reviewMode)
 		? carryCallouts(reviewBody, readPreviousReview(outputDir), reviewNumber) : reviewBody;
-	const visibleReviewBody = ledgerCandidate ? withLedgerFindings(reviewBodyWithCallouts, ledgerCandidate.open_findings) : reviewBodyWithCallouts;
+	const visibleReviewBody = ledgerCandidate ? withLedgerFindings(reviewBodyWithCallouts, ledgerCandidate.open_findings, mergeGate, outside) : reviewBodyWithCallouts;
 	const gateSummary = formatMergeGateSummary(mergeGate, verdict, outside);
 	const bodyBeforeWorkers = `> ${gateSummary.split("\n").join("\n> ")}\n\n${formatRulesChangedNote(metadata)}${visibleReviewBody}`;
 	const bodyAfterWorkers = `${ledgerWarnings}${footer}`;

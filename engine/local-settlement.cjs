@@ -101,7 +101,7 @@ function buildLocalSettlement({ output, patch, priorProjection = null, changedFi
 	});
 
 	return {
-		reviewMarkdown: withLedgerFindings(reviewMarkdown, ledger.open_findings),
+		reviewMarkdown: withLedgerFindings(reviewMarkdown, ledger.open_findings, mergeGate, outside),
 		verdict,
 		mergeGate,
 		mergeGateSummary,
