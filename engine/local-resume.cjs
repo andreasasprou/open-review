@@ -53,8 +53,10 @@ function hasUsableLocalLedger(runDir, headSha) {
 			ledger.open_findings.every((finding) => typeof finding.stable_id === "string" &&
 				["P0", "P1", "P2"].includes(finding.severity) &&
 				["normal_path", "compound_path", "theoretical"].includes(finding.reachability)) &&
-			// A settlement saved under decision edge-case-gate keeps its gate.
-			[undefined, wasEdgeCaseGateBlocker].some((predicate) =>
+			// A settlement saved under decision edge-case-gate keeps its gate, but only
+			// when every likelihood is a recognized value.
+			[undefined, ...(ledger.open_findings.every((finding) =>
+				["high", "medium", "low", "unknown"].includes(finding.likelihood)) ? [wasEdgeCaseGateBlocker] : [])].some((predicate) =>
 				saved.mergeGate?.status === (settlement(ledger.open_findings, predicate).conclusion === "block" ? "BLOCK" : "PASS"));
 	} catch {
 		return false;
