@@ -1151,11 +1151,17 @@ if [ -n "$PROVIDER_BASE_URL" ]; then
     CODEX_ENV+=("$PROVIDER_ENV_KEY=${!PROVIDER_ENV_KEY}")
   fi
   # Fails when the catalog does not list the parent model; a response that is
-  # not a catalog is not passed, with a warning.
-  MODEL_CATALOG_SHA="$(node "$ENGINE_DIR/model-catalog.cjs" "$MODEL_CATALOG" "$CODEX_MODEL" "$CODEX_SUBAGENT_MODEL")" || exit 1
+  # not a catalog is not passed, with a warning. A rejected response is deleted:
+  # it sits beside the reviewer's worktree and in the retained run evidence.
+  MODEL_CATALOG_SHA="$(node "$ENGINE_DIR/model-catalog.cjs" "$MODEL_CATALOG" "$CODEX_MODEL" "$CODEX_SUBAGENT_MODEL")" || {
+    rm -f -- "$MODEL_CATALOG"
+    exit 1
+  }
   if [ -n "$MODEL_CATALOG_SHA" ]; then
     PROVIDER_ARGS+=(-c "model_catalog_json=\"$MODEL_CATALOG\"")
     echo "Model catalog: sha256 $MODEL_CATALOG_SHA" | tee -a "$RUN_DIR/summary.txt"
+  else
+    rm -f -- "$MODEL_CATALOG"
   fi
 fi
 echo "Model provider: $MODEL_PROVIDER" | tee -a "$RUN_DIR/summary.txt"

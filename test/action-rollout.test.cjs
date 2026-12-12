@@ -681,6 +681,10 @@ test('the provider probe keeps a catalog that lists the parent, refuses one that
   assert.equal(missing.status, 1);
   assert.match(missing.stderr, /does not list the parent model model-c/);
 
+  const empty = probe('{"models":[]}');
+  assert.equal(empty.status, 1);
+  assert.match(empty.stderr, /does not list the parent model model-a/);
+
   const notCatalog = probe('{"data":[]}');
   assert.equal(notCatalog.status, 0, notCatalog.stderr);
   assert.match(notCatalog.stderr, /not a model catalog/);

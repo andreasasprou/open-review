@@ -21,7 +21,7 @@ function catalogSlugs(text) {
   let body;
   try { body = JSON.parse(text); } catch { return null; }
   const models = body?.models;
-  if (!Array.isArray(models) || models.length === 0 || !models.every((entry) => typeof entry?.slug === "string")) return null;
+  if (!Array.isArray(models) || !models.every((entry) => typeof entry?.slug === "string")) return null;
   return new Set(models.map((entry) => entry.slug));
 }
 
