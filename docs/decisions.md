@@ -24,7 +24,7 @@ decision entry behind it.
 
 | Setting | Value | Decision |
 | --- | --- | --- |
-| `parent-model` | `auto`: review level (floor-high `gpt-6.3-astra`, locally for at most 2 settled rounds and then `gpt-6.1-sol` at `high`; model-high `gpt-6.1-sol` at `high`; normal `gpt-6.1-sol` at `medium`, no child threads); every parent gets the provider's model catalog | [risk-triage](#risk-triage), [astra-round-cap](#astra-round-cap), [gpt-6-2-rollback](#gpt-6-2-rollback), [gpt-6-3-astra](#gpt-6-3-astra), [gpt-6-3-astra-floor-high](#gpt-6-3-astra-floor-high) |
+| `parent-model` | `auto`: review level (floor-high `gpt-6.3-astra`, locally for at most 2 settled rounds and then `gpt-6.1-sol` at `high`; model-high `gpt-6.1-sol` at `high`; normal `gpt-6.2-sol` at `medium`, no child threads); every parent gets the provider's model catalog | [risk-triage](#risk-triage), [astra-round-cap](#astra-round-cap), [gpt-6-2-rollback](#gpt-6-2-rollback), [gpt-6-3-astra](#gpt-6-3-astra), [gpt-6-3-astra-floor-high](#gpt-6-3-astra-floor-high), [roles-screen](#roles-screen) |
 | Review-level triage | `gpt-6.1-sol` at `medium`, prompt `risk-triage-v2`; any failure is model-high | [risk-triage](#risk-triage) |
 | `parent-reasoning-effort` | `high` | [parent-model](#parent-model), [parent-model-risk-gated](#parent-model-risk-gated) |
 | Child threads open at once | `2` | [child-thread-cap](#child-thread-cap) |
@@ -180,6 +180,42 @@ levels were not tested.
 - Cost ceiling: 5,000 credits for the six arms, retries included. Cases run
   most-defects first with all six arms per case, so a stop cuts the same
   cases from every arm; the result records what ran.
+- **Result, 2026-12-12.** All 18 PRs ran in every arm: 108 reviews, none
+  failed, 3,924 credits. Five graders blind-graded the 287 pooled findings:
+  none invalid, 1 unclear.
+
+  | Level | Arm | Known defects found | Must-fix findings | Not worth raising per review | PRs blocked (wrongly) | Median minutes | Cost per review |
+  |---|---|---|---|---|---|---|---|
+  | model-high | `gpt-6.1-sol` `high` | 11 | 8 | 0.22 | 1 (0) | 6.6 | $1.14 |
+  | model-high | `gpt-6.2-sol` `high` | 15 | 10 | 1.44 | 4 (1) | 7.3 | $1.65 |
+  | model-high | `gpt-6.3-astra` `medium` | 15 | 9 | 0.94 | 4 (0) | 5.1 | $4.03 |
+  | normal | `gpt-6.1-sol` `medium` | 8 | 5 | 0.06 | 0 (0) | 1.7 | $0.42 |
+  | normal | `gpt-6.2-sol` `medium` | 18 | 9 | 1.17 | 4 (1) | 3.3 | $0.53 |
+  | normal | `gpt-6.3-astra` `low` | 12 | 5 | 0.56 | 2 (0) | 1.8 | $0.86 |
+
+  - Model-high: neither candidate passes. `gpt-6.2-sol` has 10 must-fix
+    findings and `gpt-6.3-astra` 9, against the 12 required;
+    `gpt-6.3-astra` also costs 3.5 times as much. Model-high stays
+    `gpt-6.1-sol` at `high`.
+  - Normal: `gpt-6.2-sol` at `medium` passes: 9 must-fix findings against
+    5 (1.8 times, 4 more), 1 more wrongly blocked PR, 1.3 times the cost and
+    1.96 times the median time (wall clock 1.92 times). `gpt-6.3-astra` at
+    `low` ties the baseline on must-fix findings and fails.
+  - This is the importance-graded evaluation that
+    [gpt-6-2-rollback](#gpt-6-2-rollback) asked for before a 6.2 parent
+    returns, for the normal level only.
+- Decision: the normal level moves to `gpt-6.2-sol` at `medium`, still
+  without child threads, workers or the rules worker. Floor-high, model-high,
+  triage and workers are unchanged.
+- Accepted risks: one sample per arm, so differences of one or two findings
+  are noise; the median time is close to its limit. The normal level now
+  raises about 1.2 findings per review that are not worth raising, against
+  0.06. Under [gpt-6-3-astra-floor-high](#gpt-6-3-astra-floor-high) only
+  blocking findings become threads, and the rest go to the summary's
+  advisory or collapsed nits sections. It blocked 4 of 18 PRs on this
+  defect-rich set, against none.
+- Reopen if the production check a week after rollout shows wrongly blocked
+  PRs or complaints about edge-case findings at the normal level.
 
 ### gpt-6-3-astra
 
