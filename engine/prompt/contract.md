@@ -26,9 +26,9 @@ Keep the visible review format:
 - [applicable callouts, or "- (none)"]
 ```
 
-`## Verdict:` is a display label. A P0 finding on a normal or compound path, a
-P1 on a normal path, or a P1 on a compound path with high or medium likelihood
-blocks unless an authenticated owner decision defers it. Every other finding is
+`## Verdict:` is a display label. A P0 finding on a normal or compound path,
+or a P1 on a normal or compound path with high or medium likelihood, blocks
+unless an authenticated owner decision defers it. Every other finding is
 advisory. An unapproved `FOLLOW_UP` proposal that does not meet
 the narrow P2/low-likelihood/routine-recovery rule becomes `AUTHOR_DECISION` in
 the publisher; keep the finding in structured output. No finding is removed for
@@ -53,6 +53,12 @@ For each finding, fill every schema field. Preserve the complete risk chain:
 `failure_scenario`, the already approved `approved_invariant`, current `where`
 and `evidence`. `affected_lifecycle_planes` is a string array using the
 repository's rule pack when it defines a taxonomy; otherwise use `[]`.
+
+`likelihood`: `high`: ordinary use hits it within a week. `medium`: some user
+or run hits it within a release. `low`: needs an unusual input, timing or
+configuration. `unknown`: say what evidence is missing. A P2 with `low` or
+`unknown` likelihood is published as a one-line nit without a thread. Report
+it anyway; do not raise likelihood to get a thread.
 
 `FIX_IN_PR` proposes repair of an approved invariant. Set
 `autonomous_eligibility: YES` only for a bounded local repair. `AUTHOR_DECISION`

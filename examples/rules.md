@@ -70,8 +70,11 @@ Set these fields on every finding from evidence:
     the product itself offers.
   - `compound_path`: several independent conditions must line up.
   - `theoretical`: no supported path in the merged code reaches it.
-- **Likelihood.** `high`, `medium`, `low` or `unknown`: how often the
-  reachability chain occurs in current use.
+- **Likelihood.** How often the reachability chain occurs in current use.
+  - `high`: ordinary use hits it within a week.
+  - `medium`: some user or run hits it within a release.
+  - `low`: needs an unusual input, timing or configuration.
+  - `unknown`: say what evidence is missing.
 - **Recoverability.**
   - `routine`: a retry, a rerun or an ordinary manual fix.
   - `painful`: a coordinated operational recovery.
@@ -86,16 +89,18 @@ Set these fields on every finding from evidence:
 - **P1**: a normal-path failure that a user hits in ordinary use, with no
   routine recovery.
 - **P2**: any other finding that passes the Findings Bar. It is published for
-  the author and never blocks.
+  the author and never blocks. A P2 with `low` or `unknown` likelihood is
+  published as a one-line nit without a thread. Report it anyway; do not raise
+  likelihood to get a thread.
 
 Reachability caps severity. A `theoretical` finding is P2. A `compound_path`
 finding is P2 unless current code proves every trigger in the chain. A `MUST`
 in repo guidance proves intent, but it does not make a finding P1 by itself.
 
 Trusted code decides what blocks, not you. An open issue blocks the merge when
-it is P0 and not `theoretical`, P1 on a `normal_path`, or P1 on a
-`compound_path` with `high` or `medium` likelihood. Every other finding is
-advisory and needs no owner decision. Write the verdict word to match that
+it is P0 and not `theoretical`, or P1, not `theoretical`, with `high` or
+`medium` likelihood. Every other finding is advisory and needs no owner
+decision. Write the verdict word to match that
 rule.
 
 ## Priorities, in rough severity order

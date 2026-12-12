@@ -102,14 +102,17 @@ test("ledger findings close the gate exactly when the ledger settlement blocks",
 	assert.equal(settlement([advisory]).conclusion, "pass");
 });
 
-// Decision edge-case-gate: the rule table, for ledger findings and legacy issues alike.
+// Decision gpt-6-3-astra-floor-high: the rule table, for ledger findings and legacy issues alike.
 test("only a likely failure blocks; an owner decision on an advisory risk does not", () => {
 	const { isMergeBlocker: ledgerBlocks, settlement } = require("../engine/ledger/projection.cjs");
 	const table = [
 		[{ severity: "P0", reachability: "normal_path", likelihood: "low" }, true],
 		[{ severity: "P0", reachability: "compound_path", likelihood: "unknown" }, true],
 		[{ severity: "P0", reachability: "theoretical", likelihood: "high" }, false],
-		[{ severity: "P1", reachability: "normal_path", likelihood: "unknown" }, true],
+		[{ severity: "P1", reachability: "normal_path", likelihood: "high" }, true],
+		[{ severity: "P1", reachability: "normal_path", likelihood: "medium" }, true],
+		[{ severity: "P1", reachability: "normal_path", likelihood: "low" }, false],
+		[{ severity: "P1", reachability: "normal_path", likelihood: "unknown" }, false],
 		[{ severity: "P1", reachability: "compound_path", likelihood: "high" }, true],
 		[{ severity: "P1", reachability: "compound_path", likelihood: "medium" }, true],
 		[{ severity: "P1", reachability: "compound_path", likelihood: "low" }, false],

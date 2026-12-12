@@ -9,7 +9,7 @@ const path = require("node:path");
 const { execFileSync } = require("node:child_process");
 const { findRolloutFiles } = require("./rollout-usage.cjs");
 const { readRollout, readStreamIdentity, sessionDateDir, installResumedRollout } = require("./resume.cjs");
-const { settlement } = require("./ledger/projection.cjs");
+const { settlement, wasEdgeCaseGateBlocker } = require("./ledger/projection.cjs");
 
 function json(file) {
 	return JSON.parse(fs.readFileSync(file, "utf8"));
@@ -53,7 +53,11 @@ function hasUsableLocalLedger(runDir, headSha) {
 			ledger.open_findings.every((finding) => typeof finding.stable_id === "string" &&
 				["P0", "P1", "P2"].includes(finding.severity) &&
 				["normal_path", "compound_path", "theoretical"].includes(finding.reachability)) &&
-			saved.mergeGate?.status === (settlement(ledger.open_findings).conclusion === "block" ? "BLOCK" : "PASS");
+			// A settlement saved under decision edge-case-gate keeps its gate, but only
+			// when every likelihood is a recognized value.
+			[undefined, ...(ledger.open_findings.every((finding) =>
+				["high", "medium", "low", "unknown"].includes(finding.likelihood)) ? [wasEdgeCaseGateBlocker] : [])].some((predicate) =>
+				saved.mergeGate?.status === (settlement(ledger.open_findings, predicate).conclusion === "block" ? "BLOCK" : "PASS"));
 	} catch {
 		return false;
 	}

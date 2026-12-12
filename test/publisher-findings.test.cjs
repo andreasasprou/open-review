@@ -42,7 +42,7 @@ test("first v4 publisher round completes from recorded old-state model output", 
 	assert.match(posted[0], /RETRY-CONTROL-001.*unknown prior/);
 });
 
-test("publisher keeps eight findings in summary, inline review, gate, and state", async (t) => {
+test("publisher keeps eight findings in summary, gate, and state, and threads only the blocker", async (t) => {
 	const outputDir = fs.mkdtempSync(path.join(os.tmpdir(), "open-review-eight-"));
 	t.after(() => fs.rmSync(outputDir, { recursive: true, force: true }));
 	const headSha = "a".repeat(40);
@@ -50,6 +50,7 @@ test("publisher keeps eight findings in summary, inline review, gate, and state"
 		id: `OR-${index + 1}`,
 		severity: index === 7 ? "P1" : "P2",
 		reachability: "normal_path",
+		likelihood: "high",
 		title: `Finding ${index + 1}`,
 	}));
 	const inlineComments = issues.map((issue, index) => ({
@@ -103,14 +104,15 @@ test("publisher keeps eight findings in summary, inline review, gate, and state"
 	assert.equal(check.conclusion, "failure");
 	assert.match(check.output.summary, /1 of 8 open findings/);
 	for (const issue of issues) assert.match(postedComments[0], new RegExp(issue.title));
-	assert.equal(postedReview.comments.length, 8);
+	// Decision gpt-6-3-astra-floor-high: only a blocking finding gets an inline thread.
+	assert.deepEqual(postedReview.comments.map((comment) => comment.line), [8]);
 	assert.equal(postedReview.commit_id, headSha);
 	const stateBody = postedComments.find((body) => body.includes(MARKERS.state));
 	assert.ok(stateBody);
 	const encoded = stateBody.split(`<!-- ${MARKERS.state}\n`)[1].split("\n-->")[0];
 	const state = JSON.parse(Buffer.from(encoded, "base64").toString("utf8"));
 	assert.equal(state.open_issues.length, 8);
-	assert.equal(Object.keys(state.inlineCommentMap).length, 8);
+	assert.deepEqual(Object.keys(state.inlineCommentMap), ["OR-8"]);
 	assert.deepEqual(recorder.records, []);
 });
 
@@ -265,6 +267,9 @@ test("a hosted incremental review leaves a new finding outside the changed files
 	assert.deepEqual(outside.projection.open_findings, []);
 	assert.match(outside.summary, /Merge gate: \*\*PASS\*\*.*\n> Advisory, outside the changed files: OR-2\n> Model verdict/);
 	assert.match(outside.check.output.summary, /Advisory, outside the changed files: OR-2/);
+	// Decision gpt-6-3-astra-floor-high: the outside finding stays visible as advisory, never as blocking.
+	assert.match(outside.summary, /### Findings\n\n\*\*Advisory \(1\)\*\*\n- \*\*P1 OR-2: Lost request\*\*/);
+	assert.doesNotMatch(outside.summary, /Blocks merge/);
 	const unresolved = await round("incremental", "Location unavailable; inspect review evidence.");
 	assert.deepEqual(unresolved.gate.blockingIssueIds, ["OR-2"]);
 	assert.equal(unresolved.projection.conclusion, "block");
@@ -278,6 +283,18 @@ test("a hosted incremental review leaves a new finding outside the changed files
 	assert.deepEqual((await round("incremental", "/workspace/src/missing.ts and /workspace/src/b.ts:10")).gate.blockingIssueIds, ["OR-2"]);
 	assert.deepEqual((await round("incremental", "Location unavailable; inspect review evidence.", [])).gate.blockingIssueIds, ["OR-2"]);
 	assert.equal((await round("incremental", "src/b.ts:12", [])).gate.status, "PASS");
+});
+
+// Decision gpt-6-3-astra-floor-high: the hosted summary lists the ledger's findings once, nits collapsed.
+test("the hosted summary lists blocking and advisory findings and collapses nits", async (t) => {
+	const reviewed = await hostedRound(t, { head: A, reviewMode: "full", priorProjection: null,
+		ledgerPaths: { changedPaths: [], knownPaths: [] },
+		output: { review_markdown: "## Verdict: BLOCK\n\n### Findings\n- The model's own list.", prior_issue_evaluations: [], new_findings: [
+			hostedFinding(), hostedFinding({ stable_id: "OR-2", severity: "P2", likelihood: "low", title: "Rare nit" })] } });
+	assert.deepEqual(reviewed.gate.blockingIssueIds, ["OR-1"]);
+	assert.doesNotMatch(reviewed.summary, /The model's own list/);
+	assert.match(reviewed.summary, /### Findings\n\n\*\*Blocks merge \(1\)\*\*\n- \*\*P1 OR-1: Lost request\*\* — A normal request is lost\. \(src\/a\.ts:10\)\n\n<details>\n<summary>Nits and uncommon cases \(optional\)<\/summary>\n\n- P2 OR-2: Rare nit \(src\/a\.ts:10\)\n\n<\/details>/);
+	assert.equal(reviewed.projection.open_findings.length, 2);
 });
 
 test("a prior-findings review of an unchanged head re-applies the owner's deferral and raises no new blocker", async (t) => {

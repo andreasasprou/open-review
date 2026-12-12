@@ -371,11 +371,22 @@ test("the local runner finds the saved ledger only of the run that published the
 	fs.mkdirSync(runDir, { recursive: true });
 	fs.writeFileSync(path.join(runDir, "summary.txt"), "PR: #1\nSettlement comment: https://example.test/c/9\n");
 	fs.writeFileSync(path.join(runDir, "local-settlement.json"), JSON.stringify({ mergeGate: { status: "BLOCK" },
-		ledger: { review_target: { head_sha: head }, open_findings: [{ stable_id: "OR-1", severity: "P1", reachability: "normal_path" }],
+		ledger: { review_target: { head_sha: head }, open_findings: [{ stable_id: "OR-1", severity: "P1", reachability: "normal_path", likelihood: "high" }],
 			closed_findings: [], prior_issue_evaluations: [] } }));
 	assert.equal(settledLedger({ root, settlement: { url: "https://example.test/c/9", head } }), path.join(runDir, "local-settlement.json"));
 	assert.equal(settledLedger({ root, settlement: { url: "https://example.test/c/8", head } }), null);
 	assert.equal(settledLedger({ root, settlement: { url: "https://example.test/c/9", head: "d".repeat(40) } }), null);
+	// Decision gpt-6-3-astra-floor-high: a BLOCK saved under edge-case-gate, now advisory, is still used,
+	// but not when a finding's likelihood is missing or invalid.
+	const savedBlock = (finding) => fs.writeFileSync(path.join(runDir, "local-settlement.json"), JSON.stringify({ mergeGate: { status: "BLOCK" },
+		ledger: { review_target: { head_sha: head }, open_findings: [{ stable_id: "OR-1", severity: "P1", reachability: "normal_path", ...finding }],
+			closed_findings: [], prior_issue_evaluations: [] } }));
+	savedBlock({ likelihood: "low" });
+	assert.equal(settledLedger({ root, settlement: { url: "https://example.test/c/9", head } }), path.join(runDir, "local-settlement.json"));
+	for (const finding of [{}, { likelihood: "rare" }]) {
+		savedBlock(finding);
+		assert.equal(settledLedger({ root, settlement: { url: "https://example.test/c/9", head } }), null, JSON.stringify(finding));
+	}
 });
 
 test("the local runner carries a blocked settlement's open findings to a rerun head", (t) => {

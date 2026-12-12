@@ -138,18 +138,32 @@ function isProposedFollowUp(finding) {
   return finding.disposition === "FOLLOW_UP" && finding.decision_ref === null;
 }
 
-// A finding's risk blocks only a likely failure (decision edge-case-gate): a
-// reachable P0, a normal-path P1, or a compound-path P1 of high or medium
-// likelihood. P2, theoretical, and unlikely compound-path P1 risks are advisory.
+// A finding's risk blocks only a likely failure (decision
+// gpt-6-3-astra-floor-high): a reachable P0, or a reachable P1 of high or
+// medium likelihood. P2, theoretical, and unlikely P1 risks are advisory.
 function riskBlocks(finding) {
-  if (finding.severity === "P0") return finding.reachability !== "theoretical";
-  return finding.severity === "P1" && (finding.reachability === "normal_path" ||
-    (finding.reachability === "compound_path" && ["high", "medium"].includes(finding.likelihood)));
+  if (finding.reachability === "theoretical") return false;
+  return finding.severity === "P0" ||
+    (finding.severity === "P1" && ["high", "medium"].includes(finding.likelihood));
 }
 
 // An owner decision blocks only when its risk blocks; follow-ups never block.
 function isMergeBlocker(finding) {
   return finding.disposition !== "FOLLOW_UP" && riskBlocks(finding);
+}
+
+// A nit is listed in one line in a collapsed summary section: a P2 of low or
+// unknown likelihood, or any theoretical finding. It never blocks.
+function isNit(finding) {
+  return finding.reachability === "theoretical" ||
+    (finding.severity === "P2" && ["low", "unknown"].includes(finding.likelihood));
+}
+
+// Projections published under edge-case-gate also blocked a normal-path P1 of
+// any likelihood.
+function wasEdgeCaseGateBlocker(finding) {
+  return isMergeBlocker(finding) || (finding.disposition !== "FOLLOW_UP" &&
+    finding.severity === "P1" && finding.reachability === "normal_path");
 }
 
 // Previously published v4 projections gated only reachable P0/P1 findings.
@@ -786,7 +800,9 @@ function minimalBlockingFinding(raw, stableId, target, reason) {
     severity: ["P0", "P1"].includes(raw?.severity) ? raw.severity : "P1",
     reachability: ["normal_path", "compound_path"].includes(raw?.reachability)
       ? raw.reachability : "normal_path",
-    likelihood: LIKELIHOODS.has(raw?.likelihood) ? raw.likelihood : "unknown",
+    // A P0 keeps its likelihood; a P1 blocks only at high or medium likelihood.
+    likelihood: raw?.severity === "P0" || ["high", "medium"].includes(raw?.likelihood)
+      ? (LIKELIHOODS.has(raw?.likelihood) ? raw.likelihood : "unknown") : "high",
     likely_consequence: repaired.likely_consequence,
     worst_credible_consequence: repaired.worst_credible_consequence,
     recoverability: RECOVERABILITY.has(raw?.recoverability) ? raw.recoverability : "irreversible",
@@ -1331,6 +1347,7 @@ function validateCandidate({ rawOutput, target, priorProjection, evidence }) {
     ...priorById.keys(),
   ]);
   const normalizedNewFindings = [];
+  const recoveredFindings = new Set();
   const isNewBlocker = (finding) =>
     conflictRetainedFindingIds.has(finding.stable_id) || isMergeBlocker(finding);
   for (const rawFinding of candidateById.values()) {
@@ -1380,13 +1397,18 @@ function validateCandidate({ rawOutput, target, priorProjection, evidence }) {
         "A new finding must use a genuinely new stable ID",
       );
     reservedIds.add(normalized.stable_id);
-    if (convertedNewFindings.has(rawFinding))
+    if (convertedNewFindings.has(rawFinding)) {
       warnings.push(`${normalized.stable_id}: unknown prior still_open evaluation became a new finding`);
+      recoveredFindings.add(normalized);
+    }
     normalizedNewFindings.push(normalized);
   }
+  // The cap trims the model's own advisory findings; a finding recovered from
+  // an evaluation is always kept.
+  const isKept = (finding) => isNewBlocker(finding) || recoveredFindings.has(finding);
   const blockers = normalizedNewFindings.filter(isNewBlocker);
   const advisorySlots = Math.max(0, MAX_NEW_FINDINGS - blockers.length);
-  const advisories = normalizedNewFindings.filter((finding) => !isNewBlocker(finding));
+  const advisories = normalizedNewFindings.filter((finding) => !isKept(finding));
   const keptAdvisories = new Set(advisories
     .toSorted((left, right) => {
       const a = findingRisk(left);
@@ -1394,7 +1416,7 @@ function validateCandidate({ rawOutput, target, priorProjection, evidence }) {
       return b[1] - a[1] || b[2] - a[2];
     }).slice(0, advisorySlots));
   const newFindings = normalizedNewFindings.filter((finding) =>
-    isNewBlocker(finding) || keptAdvisories.has(finding));
+    isKept(finding) || keptAdvisories.has(finding));
   for (const finding of normalizedNewFindings) {
     if (!newFindings.includes(finding))
       warnings.push(`${finding.stable_id}: advisory finding omitted to make room within the ${MAX_NEW_FINDINGS}-finding cap`);
@@ -1923,7 +1945,8 @@ function verifyProjection({ projection, allowLegacySettlement = false }) {
     fail("invalid_projection", "eligible_issue_ids must be a unique array");
   const currentSettlement = deriveCandidateSettlement(projection);
   const acceptedSettlements = allowLegacySettlement
-    ? [currentSettlement, deriveCandidateSettlement(projection, wasOwnerDecisionBlocker),
+    ? [currentSettlement, deriveCandidateSettlement(projection, wasEdgeCaseGateBlocker),
+        deriveCandidateSettlement(projection, wasOwnerDecisionBlocker),
         deriveCandidateSettlement(projection, wasMergeBlocker), deriveLegacySettlement(projection)]
     : [currentSettlement];
   if (
@@ -2329,8 +2352,8 @@ function validateProjection(projection, { existing = false } = {}) {
   return projection;
 }
 
-function settlement(findings) {
-  return deriveCandidateSettlement({ open_findings: findings });
+function settlement(findings, blockerPredicate) {
+  return deriveCandidateSettlement({ open_findings: findings }, blockerPredicate);
 }
 
 module.exports = {
@@ -2355,6 +2378,7 @@ module.exports = {
   deriveCandidateSettlement,
   formatProjectionComment,
   isMergeBlocker,
+  isNit,
   isProposedFollowUp,
   outsideChangedFiles,
   riskBlocks,
@@ -2362,4 +2386,5 @@ module.exports = {
   prepareReviewPriorProjection,
   validateCandidate,
   verifyProjection,
+  wasEdgeCaseGateBlocker,
 };

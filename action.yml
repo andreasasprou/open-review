@@ -46,7 +46,7 @@ inputs:
       Codex model for the parent reviewer. "auto" sets the review level
       (engine/risk-triage.cjs): a PR that changes a stored-data, security or
       infrastructure path outside tests and Markdown, or a review, merge-gate,
-      prompt, rule-pack or agent-instruction path, gets gpt-6-astra with focused
+      prompt, rule-pack or agent-instruction path, gets gpt-6.3-astra with focused
       workers; otherwise a GPT-6.1 Sol triage call through provider-base-url
       picks gpt-6.1-sol at high without focused workers, or one gpt-6.1-sol
       medium pass without child threads, focused or rules workers. A model name always uses
@@ -84,8 +84,10 @@ inputs:
   provider-base-url:
     description: >-
       Required. Responses-API base URL of the model provider (Codex appends
-      /responses and /models). Session resume is disabled unless
-      provider-session-resume is true.
+      /responses and /models). The /models response is the parent's model
+      catalog; a catalog that does not list the parent model fails the
+      review. Session resume is disabled unless provider-session-resume is
+      true.
     default: ""
   provider-env-key:
     description: >-
@@ -789,6 +791,8 @@ runs:
 
     # Fail fast with a clear cause when the configured provider is not
     # reachable, instead of surfacing it as an opaque Codex error much later.
+    # The response is the provider's model catalog; "Run Codex" passes it to
+    # the parent (decision gpt-6-3-astra-floor-high).
     - name: Verify model provider reachability
       if: steps.skip.outputs.skip != 'true' && steps.scope.outputs.review_mode != 'skip'
       shell: bash
@@ -796,6 +800,8 @@ runs:
         PROVIDER_BASE_URL: ${{ inputs.provider-base-url }}
         PROVIDER_ENV_KEY: ${{ inputs.provider-env-key }}
         CODEX_CLI_VERSION: ${{ inputs.codex-cli-version }}
+        PARENT_MODEL: ${{ steps.parent.outputs.model }}
+        CHILD_MODEL: ${{ inputs.child-model }}
       run: |
         set -euo pipefail
         if [ -z "$PROVIDER_BASE_URL" ]; then
@@ -803,21 +809,31 @@ runs:
           exit 1
         fi
         PROBE_URL="${PROVIDER_BASE_URL%/}/models?client_version=${CODEX_CLI_VERSION}"
+        MODEL_CATALOG="$RUNNER_TEMP/open-review/model-catalog.json"
+        umask 077
         if [ -z "$PROVIDER_ENV_KEY" ]; then
-          curl --fail --silent --show-error "$PROBE_URL" >/dev/null
-          exit 0
+          curl --fail --silent --show-error "$PROBE_URL" > "$MODEL_CATALOG"
+        else
+          if ! [[ "$PROVIDER_ENV_KEY" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]; then
+            echo "::error::provider-env-key must be an environment variable name; got '$PROVIDER_ENV_KEY'"
+            exit 1
+          fi
+          if [ -z "${!PROVIDER_ENV_KEY:-}" ]; then
+            echo "::error::provider-env-key names $PROVIDER_ENV_KEY, but that variable is empty. Set it in the env of the step that uses this action."
+            exit 1
+          fi
+          # The key travels on stdin, never on the command line.
+          printf 'header = "Authorization: Bearer %s"\n' "${!PROVIDER_ENV_KEY}" \
+            | curl --config - --fail --silent --show-error "$PROBE_URL" > "$MODEL_CATALOG"
         fi
-        if ! [[ "$PROVIDER_ENV_KEY" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]; then
-          echo "::error::provider-env-key must be an environment variable name; got '$PROVIDER_ENV_KEY'"
-          exit 1
+        # Fails when the catalog does not list the parent model; a response
+        # that is not a catalog is dropped with a warning.
+        MODEL_CATALOG_SHA="$(node "$RUNNER_TEMP/open-review/engine/model-catalog.cjs" "$MODEL_CATALOG" "$PARENT_MODEL" "$CHILD_MODEL")"
+        if [ -n "$MODEL_CATALOG_SHA" ]; then
+          echo "Model catalog: sha256 $MODEL_CATALOG_SHA"
+        else
+          rm -f -- "$MODEL_CATALOG"
         fi
-        if [ -z "${!PROVIDER_ENV_KEY:-}" ]; then
-          echo "::error::provider-env-key names $PROVIDER_ENV_KEY, but that variable is empty. Set it in the env of the step that uses this action."
-          exit 1
-        fi
-        # The key travels on stdin, never on the command line.
-        printf 'header = "Authorization: Bearer %s"\n' "${!PROVIDER_ENV_KEY}" \
-          | curl --config - --fail --silent --show-error "$PROBE_URL" >/dev/null
 
     # Codex runs read-only under bubblewrap, which needs unprivileged user
     # namespaces. Ubuntu 24.04 runners deny them through AppArmor, so the
@@ -1096,6 +1112,11 @@ runs:
         if [ -n "${PROVIDER_ENV_KEY:-}" ]; then
           PROVIDER_ARGS+=(-c "model_providers.open-review.env_key=\"$PROVIDER_ENV_KEY\"")
           SHELL_ENV_EXCLUDE="[\"CODEX_HOME\",\"RUNNER_TEMP\",\"$PROVIDER_ENV_KEY\"]"
+        fi
+        # The provider's model catalog that "Verify model provider
+        # reachability" kept, for every attempt and resume.
+        if [ -f "$REVIEW_TMP/model-catalog.json" ]; then
+          PROVIDER_ARGS+=(-c "model_catalog_json=\"$REVIEW_TMP/model-catalog.json\"")
         fi
 
         drain_progress_pipe() {

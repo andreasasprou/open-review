@@ -808,7 +808,7 @@ test("a conflict invalidates an advisory deferral without blocking on its adviso
 });
 
 test("malformed duplicate deferred risk cannot reapply an old deferral", () => {
-	const baseline = modelFinding({ likelihood: "unknown", recoverability: "unknown", proof_strength: "speculative" });
+	const baseline = modelFinding({ likelihood: "medium", recoverability: "unknown", proof_strength: "speculative" });
 	const decision = { stable_id: "OR-1", kind: "DEFER_FOLLOW_UP", invariant: "Track this bug.",
 		scope: "This PR", evidence: "Independent issue", tracker: "ENG-123", owner_or_triage: "the sample owner",
 		decision_head_sha: A, comment_id: 50, actor_login: "sample-maintainer" };
@@ -820,7 +820,7 @@ test("malformed duplicate deferred risk cannot reapply an old deferral", () => {
 	const folded = foldReview({ output: { new_findings: [], prior_issue_evaluations: [
 		{ stable_id: "OR-1", result: "still_open", finding: baseline },
 		{ stable_id: "OR-1", result: "still_open", finding: modelFinding({
-			likelihood: "unknown", recoverability: "irreversible", proof_strength: "speculative",
+			likelihood: "medium", recoverability: "irreversible", proof_strength: "speculative",
 			affected_lifecycle_planes: [""],
 		}) },
 	] }, target: target(A), priorProjection, humanDecisions: [decision] });
@@ -842,6 +842,24 @@ test("a malformed conflicting P0 reassessment retains the prior blocker", () => 
 	assert.equal(folded.open_findings[0].autonomous_eligibility, "NO");
 	assert.equal(buildProjection({ candidate: folded, target: target(B),
 		checkIdentity: checkIdentity(B), summaryCommentId: 100 }).conclusion, "block");
+});
+
+test("a conflict raised to a reachable P0 keeps the likelihood the model reported", () => {
+	const folded = foldReview({ output: { new_findings: [], prior_issue_evaluations: [
+		{ stable_id: "OR-1", result: "still_open", finding: modelFinding({ severity: "P2" }) },
+		{ stable_id: "OR-1", result: "still_open", finding: modelFinding({ severity: "P0", likelihood: "low" }) },
+	] }, target: target(B), priorProjection: published(modelFinding({ severity: "P2" })) });
+	assert.deepEqual([folded.open_findings[0].severity, folded.open_findings[0].likelihood], ["P0", "low"]);
+	assert.equal(settlement(folded.open_findings).conclusion, "block");
+});
+
+test("an advisory finding recovered from an unknown evaluation survives the new-finding cap", () => {
+	const blockers = Array.from({ length: 25 }, (_, index) => modelFinding({ stable_id: `OR-${index + 1}` }));
+	const folded = foldReview({ output: { new_findings: blockers, prior_issue_evaluations: [
+		{ stable_id: "OR-26", result: "still_open", finding: modelFinding({ stable_id: "OR-26", likelihood: "low" }) },
+	] }, target: target(B), priorProjection: null });
+	assert.equal(folded.open_findings.length, 26);
+	assert.ok(folded.open_findings.some((finding) => finding.stable_id === "OR-26"));
 });
 
 test("a conflicting reassessment with an inconsistent nested ID retains the prior blocker", () => {
@@ -880,6 +898,22 @@ test("v4 reader rejects tampered closure and decision references after rehashing
 		/canonical closed finding record/);
 });
 
+// Decision gpt-6-3-astra-floor-high: a normal-path P1 of low likelihood no longer blocks.
+test("a projection settled under edge-case-gate still verifies on read, but cannot be published", () => {
+	const { ContractError, hashCanonical, validateProjection } = require("../engine/ledger/projection.cjs");
+	const folded = foldReview({ output: { new_findings: [modelFinding({ likelihood: "low" }),
+		modelFinding({ stable_id: "OR-2", reachability: "compound_path", likelihood: "low" })], prior_issue_evaluations: [] },
+		target: target() });
+	const current = buildProjection({ candidate: folded, target: target(), checkIdentity: checkIdentity(), summaryCommentId: 99 });
+	assert.equal(current.conclusion, "pass");
+	// edge-case-gate blocked the normal-path P1 at any likelihood, and the compound-path P1 only at high or medium.
+	const { projection_sha256: _hash, ...base } = current;
+	const blockedBase = { ...base, conclusion: "block", watcher_action: "autonomous_batch", eligible_issue_ids: ["OR-1"] };
+	const blocked = { ...blockedBase, projection_sha256: hashCanonical(blockedBase) };
+	assert.equal(validateProjection(blocked, { existing: true }), blocked);
+	assert.throws(() => validateProjection(blocked), ContractError);
+});
+
 test("local settlement keeps prior findings when the model emits no new findings", () => {
 	const { buildLocalSettlement } = require("../engine/local-settlement.cjs");
 	const priorProjection = published();
@@ -888,6 +922,37 @@ test("local settlement keeps prior findings when the model emits no new findings
 		patch: "", priorProjection });
 	assert.equal(result.mergeGate.status, "BLOCK");
 	assert.equal(result.ledger.open_findings[0].stable_id, "OR-1");
+});
+
+// Decision gpt-6-3-astra-floor-high: only blocking findings get inline threads; the summary
+// lists advisory findings, then nits collapsed, and the ledger keeps every finding.
+test("local settlement threads only blockers and collapses nits in the summary", () => {
+	const { buildLocalSettlement } = require("../engine/local-settlement.cjs");
+	const findings = [
+		modelFinding({ stable_id: "OR-1", title: "Blocks", where: "src/a.ts:1" }),
+		modelFinding({ stable_id: "OR-2", severity: "P2", likelihood: "medium", title: "Advisory P2", where: "src/a.ts:2" }),
+		modelFinding({ stable_id: "OR-3", likelihood: "low", title: "Unlikely P1", where: "src/a.ts:3" }),
+		modelFinding({ stable_id: "OR-4", severity: "P2", likelihood: "unknown", title: "Unknown P2", where: "src/a.ts:4" }),
+		modelFinding({ stable_id: "OR-5", reachability: "theoretical", title: "Theoretical P1", where: "src/a.ts:5" }),
+	];
+	const result = buildLocalSettlement({ output: {
+		review_markdown: "## Verdict: BLOCK\n\n### Findings\n- The model's own list.\n\n### Risks Not Raised\n- None.",
+		state: { last_reviewed_head_sha: B }, new_findings: findings, prior_issue_evaluations: [],
+		inline_comments: findings.map((finding, index) => ({ issue_id: finding.stable_id, file: "src/a.ts", line: index + 1,
+			start_line: null, title: finding.title, body: "Why.", category: "correctness", suggestion: null })) },
+		patch: "diff --git a/src/a.ts b/src/a.ts\n+++ b/src/a.ts\n@@ -0,0 +1,5 @@\n+1\n+2\n+3\n+4\n+5\n" });
+	assert.deepEqual(result.mergeGate.blockingIssueIds, ["OR-1"]);
+	assert.deepEqual(result.inline.comments.map((comment) => comment.line), [1]);
+	assert.equal(result.ledger.open_findings.length, 5);
+	assert.equal(result.reviewMarkdown, [
+		"## Verdict: BLOCK", "", "### Findings", "",
+		"**Blocks merge (1)**", "- **P1 OR-1: Blocks** — A normal request is lost. (src/a.ts:1)", "",
+		"**Advisory (2)**", "- **P2 OR-2: Advisory P2** — A normal request is lost. (src/a.ts:2)",
+		"- **P1 OR-3: Unlikely P1** — A normal request is lost. (src/a.ts:3)", "",
+		"<details>", "<summary>Nits and uncommon cases (optional)</summary>", "",
+		"- P2 OR-4: Unknown P2 (src/a.ts:4)", "- P1 OR-5: Theoretical P1 (src/a.ts:5)", "", "</details>", "",
+		"### Risks Not Raised", "- None.",
+	].join("\n"));
 });
 
 // Decision converge-after-block: a deferral survives later pushes unless its cited code changes.

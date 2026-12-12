@@ -24,7 +24,7 @@ Options:
   --model <model|auto>   Parent model. auto sets the review level (engine/risk-triage.cjs):
                          a stored-data, security or infrastructure path outside tests and
                          Markdown, or a review, merge-gate, prompt, rule-pack or agent-
-                         instruction path, gets gpt-6-astra with focused workers for 2 rounds,
+                         instruction path, gets gpt-6.3-astra with focused workers for 2 rounds,
                          then gpt-6.1-sol high; otherwise a GPT-6.1 Sol triage call picks
                          gpt-6.1-sol high without focused workers, or one gpt-6.1-sol medium
                          pass without helpers or workers.
@@ -318,6 +318,7 @@ TRUSTED_RUNNER_FILES=(
   "review-scope.cjs"
   "risk-triage.cjs"
   "risk-triage-prompt.txt"
+  "model-catalog.cjs"
 )
 
 # A consumer may pin the engine to the same commit as its hosted action.
@@ -1123,7 +1124,11 @@ if [ -n "$PROVIDER_BASE_URL" ]; then
     # The key travels on stdin to curl, never on a command line.
     PROBE_CONFIG="$(printf 'header = "Authorization: Bearer %s"' "${!PROVIDER_ENV_KEY}")"
   fi
-  PROBE_ERROR="$(printf '%s\n' "$PROBE_CONFIG" | curl --config - -sS -f --max-time 15 "${PROVIDER_BASE_URL%/}/models?client_version=$REQUIRED_CODEX_CLI_VERSION" -o /dev/null 2>&1)" || {
+  # The response is the provider's model catalog (decision gpt-6-3-astra-floor-high).
+  # Codex reads it at startup, outside the sandbox and the clean home, from the
+  # private run directory.
+  MODEL_CATALOG="$RUN_DIR/model-catalog.json"
+  PROBE_ERROR="$(printf '%s\n' "$PROBE_CONFIG" | curl --config - -sS -f --max-time 15 "${PROVIDER_BASE_URL%/}/models?client_version=$REQUIRED_CODEX_CLI_VERSION" -o "$MODEL_CATALOG" 2>&1)" || {
     echo "error: model provider at $PROVIDER_BASE_URL is not reachable: ${PROBE_ERROR:-no diagnostic}" >&2
     exit 1
   }
@@ -1144,6 +1149,19 @@ if [ -n "$PROVIDER_BASE_URL" ]; then
     SHELL_ENV_EXCLUDE="[\"CODEX_HOME\",\"HOME\",\"RUNNER_TEMP\",\"$PROVIDER_ENV_KEY\"]"
     # Codex runs under env -i: hand it the key explicitly.
     CODEX_ENV+=("$PROVIDER_ENV_KEY=${!PROVIDER_ENV_KEY}")
+  fi
+  # Fails when the catalog does not list the parent model; a response that is
+  # not a catalog is not passed, with a warning. A rejected response is deleted:
+  # it sits beside the reviewer's worktree and in the retained run evidence.
+  MODEL_CATALOG_SHA="$(node "$ENGINE_DIR/model-catalog.cjs" "$MODEL_CATALOG" "$CODEX_MODEL" "$CODEX_SUBAGENT_MODEL")" || {
+    rm -f -- "$MODEL_CATALOG"
+    exit 1
+  }
+  if [ -n "$MODEL_CATALOG_SHA" ]; then
+    PROVIDER_ARGS+=(-c "model_catalog_json=\"$MODEL_CATALOG\"")
+    echo "Model catalog: sha256 $MODEL_CATALOG_SHA" | tee -a "$RUN_DIR/summary.txt"
+  else
+    rm -f -- "$MODEL_CATALOG"
   fi
 fi
 echo "Model provider: $MODEL_PROVIDER" | tee -a "$RUN_DIR/summary.txt"
@@ -1384,6 +1402,8 @@ if [ "$CODEX_EXIT_CODE" -eq 0 ] && [ -s "$OUTPUT_JSON" ]; then
   MERGE_GATE_SUMMARY="$(jq -r '.mergeGateSummary' "$SETTLEMENT_JSON")"
   STATUS_STATE="$(jq -r '.statusState' "$SETTLEMENT_JSON")"
   STATUS_DESCRIPTION="$(jq -r '.statusDescription' "$SETTLEMENT_JSON")"
+  # The review with the ledger's findings in place of the model's own list.
+  REVIEW_MARKDOWN="$(jq -r '.reviewMarkdown' "$SETTLEMENT_JSON")"
 
   write_settlement_body() {
     local include_focused="$1"

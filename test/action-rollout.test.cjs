@@ -415,10 +415,10 @@ test('the hosted review level follows the PR paths and the triage, and reaches e
   assert.equal(model(standard, 'auto'),
     'level=model-high\nmodel=gpt-6.1-sol\nreasoning=high\nworkers=0\nrules_worker=true\nhelpers=true\n');
   assert.equal(model(risky, 'auto'),
-    'level=floor-high\nmodel=gpt-6-astra\nreasoning=\nworkers=2\nrules_worker=true\nhelpers=true\n');
+    'level=floor-high\nmodel=gpt-6.3-astra\nreasoning=\nworkers=2\nrules_worker=true\nhelpers=true\n');
   assert.equal(model(standard, 'gpt-6-astra'), 'model=gpt-6-astra\nlevel=configured\nhelpers=true\n');
   assert.match(action, /\n  parent-model:\n[\s\S]*?\n    default: auto\n/);
-  assert.equal(action.match(/steps\.parent\.outputs\.model/g).length, 3);
+  assert.equal(action.match(/steps\.parent\.outputs\.model/g).length, 4);
   for (const output of ['reasoning', 'workers', 'rules_worker', 'helpers']) {
     assert.ok(action.includes(`steps.parent.outputs.${output}`), output);
   }
@@ -655,6 +655,45 @@ test('the provider check fails without a provider URL', (t) => {
     { PROVIDER_BASE_URL: '', PROVIDER_ENV_KEY: '', CODEX_CLI_VERSION: '0.157.1' });
   assert.equal(result.status, 1);
   assert.match(result.stdout, /provider-base-url is required/);
+});
+
+// Decision gpt-6-3-astra-floor-high: the probe's /models response is the parent's model catalog.
+test('the provider probe keeps a catalog that lists the parent, refuses one that does not, and drops a non-catalog', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'open-review-action-catalog-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  mkdirSync(join(root, 'bin'));
+  mkdirSync(join(root, 'open-review'));
+  symlinkSync(resolve(__dirname, '../engine'), join(root, 'open-review/engine'));
+  writeFileSync(join(root, 'bin/curl'), '#!/bin/sh\nprintf "%s" "$FAKE_MODELS"\n', { mode: 0o755 });
+  const catalogFile = join(root, 'open-review/model-catalog.json');
+  const probe = (body, parent = 'model-a') => runShell(block('Verify model provider reachability', 'run'), root, {
+    PATH: `${join(root, 'bin')}:${process.env.PATH}`, RUNNER_TEMP: root, FAKE_MODELS: body,
+    PROVIDER_BASE_URL: 'https://provider.example.test/v1', PROVIDER_ENV_KEY: '', CODEX_CLI_VERSION: '0.169.1',
+    PARENT_MODEL: parent, CHILD_MODEL: 'model-b' });
+  const catalog = JSON.stringify({ models: [{ slug: 'model-a' }, { slug: 'model-b' }] });
+
+  const kept = probe(catalog);
+  assert.equal(kept.status, 0, kept.stderr);
+  assert.match(kept.stdout, /^Model catalog: sha256 [0-9a-f]{64}$/m);
+  assert.equal(readFileSync(catalogFile, 'utf8'), catalog);
+
+  const missing = probe(catalog, 'model-c');
+  assert.equal(missing.status, 1);
+  assert.match(missing.stderr, /does not list the parent model model-c/);
+
+  const empty = probe('{"models":[]}');
+  assert.equal(empty.status, 1);
+  assert.match(empty.stderr, /does not list the parent model model-a/);
+
+  const notCatalog = probe('{"data":[]}');
+  assert.equal(notCatalog.status, 0, notCatalog.stderr);
+  assert.match(notCatalog.stderr, /not a model catalog/);
+  assert.equal(existsSync(catalogFile), false);
+
+  // Every parent attempt, retry and resume gets the kept catalog, hosted and local.
+  assert.match(block('Run Codex', 'run'), /if \[ -f "\$REVIEW_TMP\/model-catalog\.json" \]; then\n\s+PROVIDER_ARGS\+=\(-c "model_catalog_json=\\"\$REVIEW_TMP\/model-catalog\.json\\""\)/);
+  assert.match(readFileSync(resolve(__dirname, '../engine/run-local.sh'), 'utf8'),
+    /if \[ -n "\$MODEL_CATALOG_SHA" \]; then\n\s+PROVIDER_ARGS\+=\(-c "model_catalog_json=\\"\$MODEL_CATALOG\\""\)/);
 });
 
 test('every action the composite action calls is pinned to a full commit SHA', () => {

@@ -6,6 +6,7 @@ const { runReviewCli } = require("./diagnostics-runtime.cjs");
 const { foldReview, outsideChangedFiles } = require("./ledger/projection.cjs");
 
 const {
+	blockingInlineComments,
 	buildIssueSeverityMap,
 	deriveMergeGate,
 	extractVerdict,
@@ -13,6 +14,7 @@ const {
 	formatMergeGateSummary,
 	parseDiffHunks,
 	validateInlineComments,
+	withLedgerFindings,
 } = require("./index.cjs");
 
 const STATUS_DESCRIPTION_LIMIT = 140;
@@ -93,13 +95,13 @@ function buildLocalSettlement({ output, patch, priorProjection = null, changedFi
 	const mergeGateSummary = `${formatMergeGateSummary(mergeGate, verdict, outside)}${capWarning ? `\n${capWarning}` : ""}`;
 	const mergeGateLine = mergeGateSummary.split("\n", 1)[0];
 	const inline = buildInlineApiComments({
-		inlineComments: output?.inline_comments,
+		inlineComments: blockingInlineComments(Array.isArray(output?.inline_comments) ? output.inline_comments : [], mergeGate),
 		reviewState: { open_findings: ledger.open_findings },
 		patch,
 	});
 
 	return {
-		reviewMarkdown,
+		reviewMarkdown: withLedgerFindings(reviewMarkdown, ledger.open_findings, mergeGate, outside),
 		verdict,
 		mergeGate,
 		mergeGateSummary,
