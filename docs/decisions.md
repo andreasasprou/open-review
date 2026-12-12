@@ -110,12 +110,12 @@ published, rather than by asking the model to find less?
      the reviewer states what someone loses, how often the full trigger
      occurs and what recovery costs; each likelihood value is defined; a P2
      of `low` or `unknown` likelihood is reported as a nit, not dropped.
+     Reverted after the prompt screen (below); it does not ship.
 - Accepted risks, not measured: a defect on a `normal_path` P1 rated `low`
   or `unknown` merges with an advisory finding. The model-high and normal
   `gpt-6.1-sol` parents also run under the provider's catalog now, which
   [gpt-6-3-astra](#gpt-6-3-astra) could not separate from run-to-run
-  variation. The prompt calibration was not evaluated; it is its own commit
-  so it can be reverted alone.
+  variation.
 - After-check, one week of production on every consumer: block rate, wrong
   blocks, inline threads and nits per review, failed reviews (the
   evaluation saw one stream failure on both attempts) and cost per review.
@@ -135,6 +135,13 @@ published, rather than by asking the model to find less?
   catalog's top-priority models as overrides, so a parent called
   `gpt-6-luna` unavailable while its child ran on it; the prompt now says
   that a spawn without a model uses the configured child model.
+- Prompt screen, 2026-12-12: the prompt calibration (change 5) is reverted.
+  On 5 PRs, one sample each, blind pooled regrade, `gpt-6.3-astra` with the
+  calibrated prompt found 5 of 14 known defects against 8 with the previous
+  prompt, and 5 must-fix findings against 8; noise fell only from 3.2 to 2.2
+  per review, and the collapsed nits section already handles most of it.
+  The shipped prompt is again the one whose severity and likelihood labels
+  the replay above was computed from.
 
 ### roles-screen
 

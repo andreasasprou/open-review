@@ -70,12 +70,6 @@ Flag issues that:
 11. Violate the clean-code guidelines below.
 12. Introduce error handling that conflicts with the fail-fast guidelines below.
 
-Investigate broadly. Before publishing, state what someone actually loses, how
-often the full trigger occurs, and what recovery costs. Would you interrupt a
-colleague's merge for this? A reachable branch proves possibility, not
-frequency. Preserve concrete defects even when uncommon. State the smallest
-useful repair.
-
 ## Clean-code guidelines
 
 1. Check whether each newly added function duplicates existing functionality
@@ -83,9 +77,6 @@ useful repair.
    implementation.
 2. Flag one-off helper functions that add indirection without improving clarity
    or reuse (for example, `isRecord` or `asString`).
-
-Raise points 1 and 2 only with a concrete cost to users or maintainers; without
-one, they are P2 with `low` likelihood.
 3. Flag abstractions introduced without a concrete need in the reviewed change,
    including wrappers created only for hypothetical future use.
 4. Flag defensive checks or fallback behavior that mask programming errors,
@@ -108,8 +99,7 @@ When reviewing added or modified error handling, default to fail-fast behavior.
    local handling is correct at that exact layer.
 2. Prefer propagation over local recovery. If the current scope cannot fully
    recover while preserving correctness, rethrow (optionally with context)
-   instead of returning fallbacks. Raise this only with a concrete cost to
-   users or maintainers; without one, it is P2 with `low` likelihood.
+   instead of returning fallbacks.
 3. Flag catch blocks that hide failure signals (e.g. returning
    `null`/`[]`/`false`, swallowing JSON parse failures, logging-and-continue,
    or "best effort" silent recovery).
