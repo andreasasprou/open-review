@@ -1198,6 +1198,9 @@ set +e
 set -o pipefail
 exec 9> >(python3 -u "$ENGINE_DIR/progress-reporter.py" 2>&1 | tee "$PROGRESS_LOG" >&2)
 REPORTER_PID=$!
+# Without helpers, `agents.enabled=false` removes the agent tools that model
+# metadata with `multi_agent_version` exposes even when
+# `features.multi_agent_v2` is off.
 if [ "$STREAM_RAW" = "true" ]; then
   (
     cd "$WORKTREE"
@@ -1213,6 +1216,7 @@ if [ "$STREAM_RAW" = "true" ]; then
         -c "web_search=\"$CODEX_WEB_SEARCH_MODE\"" \
         -c "model_reasoning_effort=\"$CODEX_REASONING\"" \
         -c "features.multi_agent_v2.enabled=$REVIEW_HELPERS" \
+        -c "agents.enabled=$REVIEW_HELPERS" \
         -c 'features.multi_agent_v2.max_concurrent_threads_per_session=2' \
         -c 'features.multi_agent_v2.tool_namespace="agents"' \
         -c 'features.multi_agent_v2.expose_spawn_agent_model_overrides=true' \
@@ -1242,6 +1246,7 @@ else
         -c "web_search=\"$CODEX_WEB_SEARCH_MODE\"" \
         -c "model_reasoning_effort=\"$CODEX_REASONING\"" \
         -c "features.multi_agent_v2.enabled=$REVIEW_HELPERS" \
+        -c "agents.enabled=$REVIEW_HELPERS" \
         -c 'features.multi_agent_v2.max_concurrent_threads_per_session=2' \
         -c 'features.multi_agent_v2.tool_namespace="agents"' \
         -c 'features.multi_agent_v2.expose_spawn_agent_model_overrides=true' \
@@ -1343,6 +1348,16 @@ CHILDREN_ON_PARENT_MODEL="$(printf '%s\n' "$ROLLOUT_USAGE" | jq -r '(.childrenOn
 if [ -n "$CHILDREN_ON_PARENT_MODEL" ]; then
   echo "Warning: child threads ran on the parent model without asking for it (forked spawn): $CHILDREN_ON_PARENT_MODEL" |
     tee -a "$RUN_DIR/summary.txt" >&2
+fi
+# A parent that ran on Codex's fallback model metadata never settles a review.
+# Only Codex's own error event counts, not quoted text in a command output or
+# message.
+if jq -R -e --arg prefix "Model metadata for \`$CODEX_MODEL\` not found" \
+  'fromjson? | select(.type == "item.completed" and .item.type == "error" and (.item.message | strings | startswith($prefix)))' \
+  "$CODEX_LOG" >/dev/null 2>&1; then
+  echo "error: Codex ran the parent model $CODEX_MODEL on fallback model metadata; refusing settlement. Pass a provider whose model catalog lists it." |
+    tee -a "$RUN_DIR/summary.txt" >&2
+  exit 1
 fi
 
 if [ "$CODEX_EXIT_CODE" -eq 0 ] && [ -s "$OUTPUT_JSON" ]; then

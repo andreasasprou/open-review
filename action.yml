@@ -1150,7 +1150,9 @@ runs:
 
         # One `codex exec` invocation. Sets CODEX_EXIT_CODE / RAW_LOG_STATUS
         # and always returns 0: the caller runs under errexit and owns what a
-        # failed attempt means.
+        # failed attempt means. Without helpers, `agents.enabled=false` removes
+        # the agent tools that model metadata with `multi_agent_version` exposes
+        # even when `features.multi_agent_v2` is off.
         run_codex_attempt() {
           local raw_log="$1"
           local budget_seconds="$2"
@@ -1163,6 +1165,7 @@ runs:
             --model "$CODEX_MODEL" \
             -c 'sandbox_mode="read-only"' \
             -c "features.multi_agent_v2.enabled=$REVIEW_HELPERS" \
+            -c "agents.enabled=$REVIEW_HELPERS" \
             -c 'features.multi_agent_v2.max_concurrent_threads_per_session=2' \
             -c 'features.multi_agent_v2.tool_namespace="agents"' \
             -c 'features.multi_agent_v2.expose_spawn_agent_model_overrides=true' \
@@ -1379,9 +1382,24 @@ runs:
         MODEL="${MODEL:-$CODEX_MODEL}"
 
         # The loop already judged the final attempt; reuse its verdict rather
-        # than re-deriving one from a file nothing has touched since.
+        # than re-deriving one from a file nothing has touched since. A parent
+        # that ran on Codex's fallback model metadata never publishes a review.
+        # Only Codex's own error event counts, not quoted text in a command
+        # output or message. Earlier attempts need no check: a retry is a fresh
+        # session with the same model and config, and publishes only its own
+        # artifact.
         REVIEW_GENERATED=false
-        if [ "$CODEX_EXIT_CODE" -eq 0 ] && [ "$REVIEW_ARTIFACT_VALID" = "true" ]; then
+        PARENT_FALLBACK_METADATA=false
+        if jq -R -e --arg prefix "Model metadata for \`$CODEX_MODEL\` not found" \
+          'fromjson? | select(.type == "item.completed" and .item.type == "error" and (.item.message | strings | startswith($prefix)))' \
+          "$REVIEW_TMP/codex-output.json" >/dev/null 2>&1; then
+          PARENT_FALLBACK_METADATA=true
+        fi
+        if [ "$PARENT_FALLBACK_METADATA" = "true" ]; then
+          echo "review_generated=false" >> "$GITHUB_OUTPUT"
+          echo "failure_reason=fallback_metadata" >> "$GITHUB_OUTPUT"
+          echo "::error::Codex ran the parent model $CODEX_MODEL on fallback model metadata; the provider's model catalog must list it"
+        elif [ "$CODEX_EXIT_CODE" -eq 0 ] && [ "$REVIEW_ARTIFACT_VALID" = "true" ]; then
           REVIEW_GENERATED=true
           echo "review_generated=true" >> "$GITHUB_OUTPUT"
           echo "Review completed in ${DURATION}s across $ATTEMPT attempt(s)"
@@ -1523,6 +1541,7 @@ runs:
         REVIEW_MODE: ${{ steps.scope.outputs.review_mode }}
         REVIEW_GENERATED: ${{ steps.codex.outputs.review_generated }}
         CODEX_EXIT_CODE: ${{ steps.codex.outputs.exit_code }}
+        CODEX_FAILURE_REASON: ${{ steps.codex.outputs.failure_reason }}
         # The composite action's own result so far (a workflow's job.status).
         JOB_STATUS: ${{ github.action_status }}
         PR_NUMBER: ${{ steps.pr.outputs.number }}
@@ -1691,7 +1710,9 @@ runs:
 
           if (process.env.REVIEW_GENERATED !== 'true') {
             const exitCode = process.env.CODEX_EXIT_CODE;
-            const summary = !exitCode
+            const summary = process.env.CODEX_FAILURE_REASON === 'fallback_metadata'
+              ? 'Codex ran the parent model on fallback model metadata; the provider\'s model catalog must list it.'
+              : !exitCode
               ? 'The review pipeline failed before Codex produced a result.'
               : exitCode === '0'
                 ? 'Codex exited without producing a review artifact.'

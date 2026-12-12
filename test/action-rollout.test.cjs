@@ -433,6 +433,50 @@ test('the parent opens at most two child threads, hosted and local', () => {
   }
 });
 
+// Model metadata with `multi_agent_version` exposes the agent tools whatever
+// features.multi_agent_v2 says; agents.enabled=false removes them.
+test('every parent Codex invocation turns the agent tools off with the helpers, hosted and local', () => {
+  const local = readFileSync(resolve(__dirname, '../engine/run-local.sh'), 'utf8');
+  const invocations = (text, start) => text.split(start).slice(1).map((rest) => rest.split('- < .codex-ci/review-prompt.md')[0]);
+  const blocks = [
+    ...invocations(local, 'run_codex_exec \\\n'),
+    ...invocations(action, 'codex "${CODEX_MODE_ARGS[@]}" \\\n'),
+  ];
+  assert.equal(blocks.length, 3);
+  for (const block of blocks) {
+    assert.match(block, /-c "features\.multi_agent_v2\.enabled=\$REVIEW_HELPERS" \\\n\s+-c "agents\.enabled=\$REVIEW_HELPERS" \\\n/);
+  }
+});
+
+// A parent on Codex's fallback model metadata never publishes or settles a review, hosted and local.
+test('a parent that ran on fallback model metadata fails the review, hosted and local', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'open-review-fallback-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const log = join(root, 'codex-output.json');
+  // The event Codex 0.169.1 writes to its --json stream for a model it has no metadata for.
+  const fallback = (model) => `{"type":"item.completed","item":{"id":"item_0","type":"error","message":"Model metadata for \`${model}\` not found. Defaulting to fallback metadata; this can degrade performance and cause issues."}}\n`;
+  const hostedScript = block('Run Codex', 'run');
+  const hosted = hostedScript.slice(hostedScript.indexOf('PARENT_FALLBACK_METADATA=false'),
+    hostedScript.indexOf('\nfi\n', hostedScript.indexOf('PARENT_FALLBACK_METADATA=false')) + 4) + 'echo "$PARENT_FALLBACK_METADATA"';
+  const localScript = readFileSync(resolve(__dirname, '../engine/run-local.sh'), 'utf8');
+  const start = localScript.indexOf("# A parent that ran on Codex's fallback model metadata");
+  const local = localScript.slice(start, localScript.indexOf('\nfi\n', start) + 4);
+  const warning = 'Model metadata for `model-a` not found. Defaulting to fallback metadata; this can degrade performance and cause issues.';
+  // Quotes of the warning in a reviewed patch or an agent message are not Codex's own error event.
+  const commandOutput = `${JSON.stringify({ type: 'item.completed', item: { id: 'item_1', type: 'command_execution', aggregated_output: `+ ${warning}` } })}\n`;
+  const agentMessage = `${JSON.stringify({ type: 'item.completed', item: { id: 'item_2', type: 'agent_message', text: warning } })}\n`;
+  for (const [body, model, fails] of [[fallback('model-a'), 'model-a', true], [`stderr line\n${fallback('model-a')}`, 'model-a', true],
+    [fallback('model-b'), 'model-a', false], ['', 'model-a', false], [commandOutput, 'model-a', false], [agentMessage, 'model-a', false],
+    [`${warning}\n`, 'model-a', false]]) {
+    writeFileSync(log, body);
+    const env = { CODEX_MODEL: model, REVIEW_TMP: root, CODEX_LOG: log, RUN_DIR: root };
+    assert.equal(runShell(hosted, root, env).stdout.trim(), String(fails), `hosted ${model} ${body}`);
+    const result = runShell(local, root, env);
+    assert.equal(result.status, fails ? 1 : 0, `local ${model} ${body}`);
+    if (fails) assert.match(result.stderr, /ran the parent model model-a on fallback model metadata/);
+  }
+});
+
 test('every parent Codex invocation drops the skill list, hosted and local', () => {
   const local = readFileSync(resolve(__dirname, '../engine/run-local.sh'), 'utf8');
   // From the Codex command to its prompt on stdin; children share this session's config.
