@@ -491,33 +491,50 @@ WORKER_PID=""
 
 # The run's own worktree, removed when the run exits, however it exits. Never forced; kept, with a warning,
 # unless every check passes:
-# - it is the worktree this run created: the same Git admin directory, recorded at creation (a worktree
-#   moved or recreated at this path has another);
+# - it is the worktree this run created: Git's folder for it is the one recorded at creation and still holds this
+#   run's token (Git makes a fresh folder for any worktree added later, even at the same path);
 # - its HEAD never moved: the reviewed head, with only the creation entry in its reflog;
-# - it holds no change and no untracked or ignored file (a plain `git worktree remove` deletes ignored
-#   files) besides the engine's own .codex-ci, and that counts as the engine's only once the engine made it.
-# A prepared reproduction keeps it for whoever asked for it. Called as `|| true`: a check or a warning that
-# fails must not replace the run's exit status.
+# - its index hides no file from status (assume-unchanged or skip-worktree);
+# - it holds no change and no untracked or ignored file (a plain `git worktree remove` deletes ignored files)
+#   outside .codex-ci, the engine's working folder, which is moved to the run directory with the run's other files,
+#   whatever it holds, so nothing in it is deleted here.
+# Git runs with hooks off while the worktree is created and checked, and the check writes nothing, so no hook acts
+# between the check and the removal. A prepared reproduction keeps its worktree for whoever asked for it. The exit
+# trap calls this as `|| true` with SIGPIPE ignored: a check or a warning that fails must not replace the run's exit
+# status.
 WORKTREE_GIT_DIR=""
+RUN_TOKEN="open-review-run"
+create_own_run_worktree() {
+  git -c core.hooksPath=/dev/null -c core.fsmonitor=false -C "$ROOT" worktree add --detach "$WORKTREE" "$HEAD_SHA" \
+    >>"$SETUP_LOG" 2>&1 || return 1
+  WORKTREE_GIT_DIR="$(git -C "$WORKTREE" rev-parse --absolute-git-dir 2>/dev/null || true)"
+  if [ -n "$WORKTREE_GIT_DIR" ] && ! printf '%s\n' "$RUN_DIR" 2>/dev/null >"$WORKTREE_GIT_DIR/$RUN_TOKEN"; then
+    WORKTREE_GIT_DIR=""
+  fi
+}
 remove_own_run_worktree() {
   if [ "$PREPARE_ONLY" = "true" ] || [ ! -d "$WORKTREE" ] || [ -z "$WORKTREE_GIT_DIR" ]; then return 0; fi
-  local git_in=(git -c core.fsmonitor=false -C "$WORKTREE") engine_ci="false" status
-  if [ -f "$RUN_DIR/codex-ci-created" ]; then engine_ci="true"; fi
-  if [ "$engine_ci" = "true" ]; then
-    status="$("${git_in[@]}" status --porcelain --untracked-files=all --ignored=matching -- . ':(exclude).codex-ci' 2>/dev/null ||
-      echo unreadable)"
-  else
-    status="$("${git_in[@]}" status --porcelain --untracked-files=all --ignored=matching 2>/dev/null || echo unreadable)"
-  fi
-  if [ "$("${git_in[@]}" rev-parse --absolute-git-dir 2>/dev/null)" != "$WORKTREE_GIT_DIR" ] ||
-    [ "$("${git_in[@]}" rev-parse HEAD 2>/dev/null)" != "$HEAD_SHA" ] ||
-    [ "$("${git_in[@]}" reflog --format=%H HEAD 2>/dev/null | wc -l | tr -d ' ')" != 1 ] || [ -n "$status" ]; then
+  local git_quiet=(git --no-optional-locks -c core.hooksPath=/dev/null -c core.fsmonitor=false -c core.untrackedCache=false)
+  local status flags
+  status="$("${git_quiet[@]}" -C "$WORKTREE" status --porcelain --untracked-files=all --ignored=matching -- . \
+    ':(exclude).codex-ci' 2>/dev/null || echo unreadable)"
+  flags="$("${git_quiet[@]}" -C "$WORKTREE" ls-files -v 2>/dev/null | cut -c1 | sort -u | tr -d '\n' || echo unreadable)"
+  if [ "$("${git_quiet[@]}" -C "$WORKTREE" rev-parse --absolute-git-dir 2>/dev/null)" != "$WORKTREE_GIT_DIR" ] ||
+    [ "$(cat "$WORKTREE_GIT_DIR/$RUN_TOKEN" 2>/dev/null)" != "$RUN_DIR" ] ||
+    [ "$("${git_quiet[@]}" -C "$WORKTREE" rev-parse HEAD 2>/dev/null)" != "$HEAD_SHA" ] ||
+    [ "$("${git_quiet[@]}" -C "$WORKTREE" reflog --format=%H HEAD 2>/dev/null | wc -l | tr -d ' ')" != 1 ] ||
+    [ "$flags" != "H" ] || [ -n "$status" ]; then
     echo "warning: kept worktree $WORKTREE: it isn't exactly as this run left it" >&2
     return 0
   fi
-  if [ "$engine_ci" = "true" ]; then rm -rf -- "$WORKTREE/.codex-ci"; fi
-  git -c core.fsmonitor=false -C "$ROOT" worktree remove "$WORKTREE" >>"$SETUP_LOG" 2>&1 ||
-    echo "warning: kept worktree $WORKTREE: git could not remove it; see $SETUP_LOG" >&2
+  if [ -e "$WORKTREE/.codex-ci" ] || [ -L "$WORKTREE/.codex-ci" ]; then
+    if [ -e "$RUN_DIR/codex-ci" ] || [ -L "$RUN_DIR/codex-ci" ] || ! mv -- "$WORKTREE/.codex-ci" "$RUN_DIR/codex-ci"; then
+      echo "warning: kept worktree $WORKTREE: could not move its .codex-ci into $RUN_DIR" >&2
+      return 0
+    fi
+  fi
+  "${git_quiet[@]}" -C "$ROOT" worktree remove "$WORKTREE" >>"$SETUP_LOG" 2>&1 ||
+    echo "warning: kept worktree $WORKTREE: git could not remove it (its .codex-ci is in $RUN_DIR/codex-ci); see $SETUP_LOG" >&2
 }
 
 cleanup_auth_copy() {
@@ -864,12 +881,11 @@ if [ "$SCOPE_MODE" = "incremental" ]; then
 fi
 
 echo "Creating detached worktree..."
-git worktree add --detach "$WORKTREE" "$HEAD_SHA" >>"$SETUP_LOG" 2>&1 || {
+create_own_run_worktree || {
   echo "error: failed to create worktree; see $SETUP_LOG" >&2
   exit 1
 }
-WORKTREE_GIT_DIR="$(git -C "$WORKTREE" rev-parse --absolute-git-dir 2>/dev/null || true)"
-trap 'cleanup_auth_copy; remove_own_run_worktree || true' EXIT
+trap "trap '' PIPE; cleanup_auth_copy || true; remove_own_run_worktree || true" EXIT
 
 RULES_CHANGED="false"
 if ! git diff --quiet "$MERGE_BASE_SHA" "$HEAD_SHA" -- "$RULES_PATH"; then
@@ -967,8 +983,6 @@ echo "Session: ${RESUME_SESSION_ID:-fresh} ($REVIEW_SCOPE_REASON)" | tee -a "$RU
   mkdir -m 700 .codex-ci
   test -d .codex-ci
   test ! -L .codex-ci
-  # From here .codex-ci is the engine's own; see remove_own_run_worktree.
-  : > "$RUN_DIR/codex-ci-created"
   printf '%s\n' "$PR_BODY" > "$RUN_DIR/pr-body.txt"
   : > .codex-ci/state-prev.json
   : > .codex-ci/review-prev.md

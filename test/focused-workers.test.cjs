@@ -47,11 +47,9 @@ test('local scratch setup replaces a PR-controlled symlink before writing inputs
   const start = script.indexOf('(\n  cd "$WORKTREE"\n') + '(\n  cd "$WORKTREE"\n'.length;
   const setup = script.slice(start, script.indexOf('  printf', start));
   const result = spawnSync('bash', ['-euo', 'pipefail', '-c', `${setup}\ntest -d .codex-ci\ntest ! -L .codex-ci`],
-    { cwd: checkout, encoding: 'utf8', env: { ...process.env, RUN_DIR: root } });
+    { cwd: checkout, encoding: 'utf8' });
   assert.equal(result.status, 0, result.stderr);
   assert.equal(fs.readFileSync(path.join(outside, 'sentinel'), 'utf8'), 'safe');
-  // The engine records that it made .codex-ci, so run cleanup may remove it.
-  assert.ok(fs.existsSync(path.join(root, 'codex-ci-created')));
 });
 
 test('local runner rejects a focused worker count above four before review setup', () => {
