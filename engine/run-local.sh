@@ -301,6 +301,7 @@ TRUSTED_RUNNER_FILES=(
   "local-resume.cjs"
   "resume.cjs"
   "retain-local-run.sh"
+  "run-worktree.cjs"
   "output-schema.json"
   "focused-worker-schema.json"
   "focused-worker-prompt.txt"
@@ -489,42 +490,37 @@ ACTIVE_CODEX_HOME=""
 WORKER_HOME_ROOT=""
 WORKER_PID=""
 
-# The run's own worktree, removed when the run exits, however it exits. Never forced; kept, with a warning,
-# unless every check passes:
-# - it is the worktree this run created: Git's folder for it is the one recorded at creation and still holds this
-#   run's token (Git makes a fresh folder for any worktree added later, even at the same path);
+# The run's own worktree, removed when the run exits, however it exits, and kept, with a warning, unless every
+# check passes:
 # - its HEAD never moved: the reviewed head, with only the creation entry in its reflog;
-# - its index hides no file from status (assume-unchanged or skip-worktree);
-# - it holds no change and no untracked or ignored file (a plain `git worktree remove` deletes ignored files)
-#   outside .codex-ci, the engine's working folder, which is moved to the run directory with the run's other files,
-#   whatever it holds, so nothing in it is deleted here.
-# Git runs with hooks off while the worktree is created and checked, and the check writes nothing, so no hook acts
-# between the check and the removal. A prepared reproduction keeps its worktree for whoever asked for it. The exit
-# trap calls this as `|| true` with SIGPIPE ignored: a check or a warning that fails must not replace the run's exit
-# status.
+# - run-worktree.cjs finds it exactly as created, from the filesystem: the same folder, every entry unchanged down
+#   to its inode and times (outside .codex-ci, the engine's working folder), so a worktree replaced or recreated at
+#   this path differs, and no name added or removed in Git's folder for it. It held only what Git checked out.
+# Nothing in the check runs a hook or a filter, and the removal is `--force` so that Git's own cleanliness check,
+# which runs filters, doesn't run either: the snapshot is the proof. .codex-ci is moved to the run directory with
+# the run's other files, whatever it holds. A locked worktree is never removed. A prepared reproduction keeps its
+# worktree for whoever asked for it. The exit trap calls this as `|| true` with SIGPIPE ignored: a check or a
+# warning that fails must not replace the run's exit status.
 WORKTREE_GIT_DIR=""
-RUN_TOKEN="open-review-run"
 create_own_run_worktree() {
+  local folder
   git -c core.hooksPath=/dev/null -c core.fsmonitor=false -C "$ROOT" worktree add --detach "$WORKTREE" "$HEAD_SHA" \
     >>"$SETUP_LOG" 2>&1 || return 1
-  WORKTREE_GIT_DIR="$(git -C "$WORKTREE" rev-parse --absolute-git-dir 2>/dev/null || true)"
-  if [ -n "$WORKTREE_GIT_DIR" ] && ! printf '%s\n' "$RUN_DIR" 2>/dev/null >"$WORKTREE_GIT_DIR/$RUN_TOKEN"; then
-    WORKTREE_GIT_DIR=""
+  folder="$(git -C "$WORKTREE" rev-parse --absolute-git-dir 2>/dev/null || true)"
+  # Recorded only once complete: without it, the worktree is kept.
+  if [ -n "$folder" ] &&
+    node "$ENGINE_DIR/run-worktree.cjs" snapshot "$WORKTREE" "$folder" >"$RUN_DIR/worktree-snapshot.json" 2>>"$SETUP_LOG"; then
+    WORKTREE_GIT_DIR="$folder"
   fi
 }
 remove_own_run_worktree() {
   if [ "$PREPARE_ONLY" = "true" ] || [ ! -d "$WORKTREE" ] || [ -z "$WORKTREE_GIT_DIR" ]; then return 0; fi
-  local git_quiet=(git --no-optional-locks -c core.hooksPath=/dev/null -c core.fsmonitor=false -c core.untrackedCache=false)
-  local status flags
-  status="$("${git_quiet[@]}" -C "$WORKTREE" status --porcelain --untracked-files=all --ignored=matching -- . \
-    ':(exclude).codex-ci' 2>/dev/null || echo unreadable)"
-  flags="$("${git_quiet[@]}" -C "$WORKTREE" ls-files -v 2>/dev/null | cut -c1 | sort -u | tr -d '\n' || echo unreadable)"
-  if [ "$("${git_quiet[@]}" -C "$WORKTREE" rev-parse --absolute-git-dir 2>/dev/null)" != "$WORKTREE_GIT_DIR" ] ||
-    [ "$(cat "$WORKTREE_GIT_DIR/$RUN_TOKEN" 2>/dev/null)" != "$RUN_DIR" ] ||
-    [ "$("${git_quiet[@]}" -C "$WORKTREE" rev-parse HEAD 2>/dev/null)" != "$HEAD_SHA" ] ||
-    [ "$("${git_quiet[@]}" -C "$WORKTREE" reflog --format=%H HEAD 2>/dev/null | wc -l | tr -d ' ')" != 1 ] ||
-    [ "$flags" != "H" ] || [ -n "$status" ]; then
-    echo "warning: kept worktree $WORKTREE: it isn't exactly as this run left it" >&2
+  local git_plain=(git -c core.hooksPath=/dev/null -c core.fsmonitor=false)
+  if [ "$("${git_plain[@]}" -C "$WORKTREE" rev-parse HEAD 2>/dev/null)" != "$HEAD_SHA" ] ||
+    [ "$("${git_plain[@]}" -C "$WORKTREE" reflog --format=%H HEAD 2>/dev/null | wc -l | tr -d ' ')" != 1 ] ||
+    ! node "$ENGINE_DIR/run-worktree.cjs" verify "$WORKTREE" "$WORKTREE_GIT_DIR" "$RUN_DIR/worktree-snapshot.json" \
+      2>>"$SETUP_LOG"; then
+    echo "warning: kept worktree $WORKTREE: it isn't exactly as this run created it; see $SETUP_LOG" >&2
     return 0
   fi
   if [ -e "$WORKTREE/.codex-ci" ] || [ -L "$WORKTREE/.codex-ci" ]; then
@@ -533,7 +529,7 @@ remove_own_run_worktree() {
       return 0
     fi
   fi
-  "${git_quiet[@]}" -C "$ROOT" worktree remove "$WORKTREE" >>"$SETUP_LOG" 2>&1 ||
+  "${git_plain[@]}" -C "$ROOT" worktree remove --force "$WORKTREE" >>"$SETUP_LOG" 2>&1 ||
     echo "warning: kept worktree $WORKTREE: git could not remove it (its .codex-ci is in $RUN_DIR/codex-ci); see $SETUP_LOG" >&2
 }
 
@@ -979,7 +975,8 @@ echo "Session: ${RESUME_SESSION_ID:-fresh} ($REVIEW_SCOPE_REASON)" | tee -a "$RU
 (
   cd "$WORKTREE"
 
-  rm -rf -- .codex-ci
+  # Whatever is already here goes to the run directory, never deleted; the worktree is then kept (run-worktree.cjs).
+  if [ -e .codex-ci ] || [ -L .codex-ci ]; then mv -- .codex-ci "$RUN_DIR/codex-ci-before-run"; fi
   mkdir -m 700 .codex-ci
   test -d .codex-ci
   test ! -L .codex-ci
@@ -1259,7 +1256,7 @@ if [ "$STREAM_RAW" = "true" ]; then
         --ignore-rules \
         --strict-config \
         --model "$CODEX_MODEL" \
-        "${PROVIDER_ARGS[@]}" \
+        ${PROVIDER_ARGS[@]+"${PROVIDER_ARGS[@]}"} \
         "${SANDBOX_FLAGS[@]}" \
         -c 'allow_login_shell=false' \
         -c "web_search=\"$CODEX_WEB_SEARCH_MODE\"" \
@@ -1289,7 +1286,7 @@ else
         --ignore-rules \
         --strict-config \
         --model "$CODEX_MODEL" \
-        "${PROVIDER_ARGS[@]}" \
+        ${PROVIDER_ARGS[@]+"${PROVIDER_ARGS[@]}"} \
         "${SANDBOX_FLAGS[@]}" \
         -c 'allow_login_shell=false' \
         -c "web_search=\"$CODEX_WEB_SEARCH_MODE\"" \

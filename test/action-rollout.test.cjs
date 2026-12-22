@@ -604,24 +604,43 @@ exit 1
 }
 
 // A run that ends before settling must not leave its worktree behind, unless the worktree isn't exactly as
-// the run left it. Each case is a real run that fails after its worktree exists: without a Codex credential
+// the run created it. Each case is a real run that fails after its worktree exists: without a Codex credential
 // (before the engine writes .codex-ci), or with a Codex that does `work` in the worktree and fails with
-// status 3. `hooks` installs repository hooks, which must not run while the engine creates or checks it.
-for (const { name, work = ':', hooks = false, credential = true, kept = null, moved = null } of [
+// status 3. Only the parent runs Codex (no focused or rules workers). `setup` configures the repository first: `hooks`
+// installs hooks and a filter that must not run while the engine creates, checks or removes its worktree.
+const commit = 'git -c user.name=t -c user.email=t@t commit -q --allow-empty -m x';
+for (const { name, work = ':', setup = null, credential = true, prepare = false, kept = null, moved = null, before = null } of [
   { name: 'removed when clean, before the engine writes .codex-ci', credential: false },
+  { name: 'kept, with its .codex-ci, for a prepared reproduction', prepare: true, kept: '.codex-ci/review-prompt.md' },
   { name: 'removed after a failed review, its .codex-ci moved to the run directory', moved: 'review-prompt.md' },
   { name: 'removed, keeping a file someone added to .codex-ci in the run directory',
     work: 'echo work > .codex-ci/notes.txt', moved: 'notes.txt' },
+  { name: 'removed without running a hook or a filter', setup: 'hooks', moved: 'review-prompt.md' },
   { name: 'kept with an untracked file', work: 'echo work > notes.txt', kept: 'notes.txt' },
   { name: 'kept with an ignored file', work: 'echo work > local.env', kept: 'local.env' },
   { name: 'kept with a tracked edit', work: 'echo edit >> source.txt', kept: 'source.txt' },
+  { name: 'kept with a tracked file only touched', work: 'touch source.txt', kept: 'source.txt' },
   { name: 'kept with an edit hidden by assume-unchanged',
     work: 'git update-index --assume-unchanged source.txt && echo edit >> source.txt', kept: 'source.txt' },
   { name: 'kept with an edit hidden by skip-worktree',
     work: 'git update-index --skip-worktree source.txt && echo edit >> source.txt', kept: 'source.txt' },
+  { name: 'kept with a file differing only in case while Git ignores case', setup: 'ignore case',
+    work: 'echo work > Source.txt', kept: 'Source.txt' },
   { name: 'kept after a commit and a reset back to the reviewed head',
-    work: 'git -c user.name=t -c user.email=t@t commit -q --allow-empty -m x && git reset -q --hard HEAD~1', kept: '.git' },
-  { name: 'removed without running a checkout or index hook', work: 'touch source.txt', hooks: true, moved: 'review-prompt.md' },
+    work: `${commit} && git reset -q --hard HEAD~1 && [ "$(git rev-parse HEAD)" = "$REVIEWED" ]`, kept: '.git' },
+  { name: 'kept with ORIG_HEAD naming a commit after its reflog entry expired',
+    work: `${commit} && git reset -q --hard HEAD~1 && git reflog expire --expire-unreachable=now HEAD && ` +
+      '[ "$(git reflog --format=%H HEAD | wc -l)" -eq 1 ] && git rev-parse -q --verify ORIG_HEAD', kept: '.git' },
+  { name: 'kept with a worktree-private ref',
+    work: 'git update-ref refs/worktree/saved "$(git -c user.name=t -c user.email=t@t commit-tree -p HEAD -m x "HEAD^{tree}")"',
+    kept: '.git' },
+  { name: 'kept when replaced by a copy', work: 'cd .. && mv worktree original && cp -a original worktree', kept: 'source.txt' },
+  { name: 'kept after checking out a new commit and back, which only the reflog names',
+    work: 'made="$(git -c user.name=t -c user.email=t@t commit-tree -p HEAD -m x "HEAD^{tree}")" && ' +
+      'git checkout -q --detach "$made" && git checkout -q --detach "$REVIEWED"', kept: '.git' },
+  { name: 'kept when checking out also wrote a file', setup: 'checkout side effect', kept: 'extra.txt' },
+  { name: 'kept when checking out also wrote .codex-ci, which setup moves aside', setup: 'checkout scratch',
+    kept: 'source.txt', before: 'notes.txt' },
 ]) {
   test(`local run worktree after a failed run: ${name}`, (t) => {
     const f = fixture(t, true, true);
@@ -656,36 +675,53 @@ exit 1
 `, { mode: 0o755 });
     // Reports the pinned version; a review it is asked to run does `work` in the worktree, then fails.
     const ran = join(f.root, 'codex-ran');
+    const worked = join(f.root, 'codex-worked');
     writeFileSync(join(bin, 'codex'), `#!/bin/sh
 [ "$1" = --version ] && { echo "codex-cli 9.9.9"; exit 0; }
 echo ran >> '${ran}'
-case "$PWD" in */worktree) ${work};; esac
+REVIEWED='${f.trusted}'
+case "$PWD" in */worktree) if ${work}; then echo ok >> '${worked}'; fi;; esac
 exit 3
 `, { mode: 0o755 });
     mkdirSync(join(f.root, '.git/info'), { recursive: true });
     writeFileSync(join(f.root, '.git/info/exclude'), '*.env\n');
-    const hookRan = join(f.root, 'hook-ran');
-    if (hooks) {
+    const ranOutsideCreation = join(f.root, 'hook-or-filter-ran');
+    if (setup === 'hooks') {
       // Each would leave the worktree holding something of its own, so the cleanup would keep it.
       for (const hook of ['post-checkout', 'post-index-change']) {
         writeFileSync(join(f.root, '.git/hooks', hook), `#!/bin/sh
-case "$PWD" in */worktree) echo ${hook} >> '${hookRan}'; echo hooked > local.env;; esac
+case "$PWD" in */worktree) echo ${hook} >> '${ranOutsideCreation}'; echo hooked > local.env;; esac
 `, { mode: 0o755 });
       }
+      // Checking out needs the smudge filter; once Codex ran, nothing may run the clean filter.
+      writeFileSync(join(f.root, '.git/info/attributes'), 'source.txt filter=probe\n');
+      git(f.root, 'config', 'filter.probe.smudge', 'cat');
+      git(f.root, 'config', 'filter.probe.clean', `sh -c 'if [ -e "${ran}" ]; then echo clean >> "${ranOutsideCreation}"; echo filtered > local.env; fi; cat'`);
+    }
+    if (setup === 'ignore case') git(f.root, 'config', 'core.ignoreCase', 'true');
+    if (setup === 'checkout side effect' || setup === 'checkout scratch') {
+      writeFileSync(join(f.root, '.git/info/attributes'), 'source.txt filter=side\n');
+      git(f.root, 'config', 'filter.side.smudge', setup === 'checkout scratch'
+        ? "sh -c 'mkdir -p .codex-ci && echo side > .codex-ci/notes.txt; cat'" : "sh -c 'echo side > extra.txt; cat'");
     }
     const codexHome = join(f.root, 'codex-home');
     mkdirSync(codexHome);
     if (credential) writeFileSync(join(codexHome, 'auth.json'), '{}');
     const result = spawnSync('bash', [join(engineRepo, 'engine/run-local.sh'), '--pr', '7',
-      '--rules', '.open-review/rules.md', '--allow-modified-runner'], {
+      '--rules', '.open-review/rules.md', '--allow-modified-runner', '--focused-workers', '0', '--rules-worker', 'false',
+      ...(prepare ? ['--prepare-only'] : [])], {
       cwd: f.root,
       env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, CODEX_HOME: codexHome, CODEX_CLI_VERSION: '9.9.9' },
       encoding: 'utf8',
     });
     const output = `${result.stdout}\n${result.stderr}`;
-    if (credential) {
+    if (prepare) {
+      assert.equal(result.status, 0, output);
+      assert.ok(!existsSync(ran), output);
+    } else if (credential) {
       assert.equal(result.status, 3, output);
-      assert.ok(existsSync(ran), output);
+      assert.equal(readFileSync(ran, 'utf8'), 'ran\n', output);
+      assert.equal(readFileSync(worked, 'utf8'), 'ok\n', output);
     } else {
       assert.notEqual(result.status, 0, output);
       assert.match(result.stderr, /auth\.json not found/);
@@ -698,13 +734,15 @@ case "$PWD" in */worktree) echo ${hook} >> '${hookRan}'; echo hooked > local.env
       assert.ok(existsSync(join(worktree, kept)), output);
       assert.ok(existsSync(join(worktree, '.codex-ci/review-prompt.md')), output);
       assert.ok(registered);
-      assert.match(result.stderr, /kept worktree/);
+      if (prepare) assert.doesNotMatch(result.stderr, /kept worktree/);
+      else assert.match(result.stderr, /kept worktree/);
     } else {
       assert.ok(!existsSync(worktree), output);
       assert.ok(!registered);
     }
     if (moved) assert.ok(existsSync(join(runDir, 'codex-ci', moved)), output);
-    assert.ok(!existsSync(hookRan), existsSync(hookRan) ? readFileSync(hookRan, 'utf8') : '');
+    if (before) assert.equal(readFileSync(join(runDir, 'codex-ci-before-run', before), 'utf8'), 'side\n', output);
+    assert.ok(!existsSync(ranOutsideCreation), existsSync(ranOutsideCreation) ? readFileSync(ranOutsideCreation, 'utf8') : '');
   });
 }
 
@@ -722,7 +760,7 @@ test('local run worktree cleanup keeps the exit status when auth cleanup or a wa
   git(root, 'commit', '-q', '-m', 'base');
   const head = git(root, 'rev-parse', 'HEAD');
   const script = readFileSync(resolve(__dirname, '../engine/run-local.sh'), 'utf8');
-  const start = script.indexOf('WORKTREE_GIT_DIR=""\nRUN_TOKEN=');
+  const start = script.indexOf('WORKTREE_GIT_DIR=""\ncreate_own_run_worktree() {');
   assert.ok(start >= 0);
   const cleanup = script.slice(start, script.indexOf('\n}\n', script.indexOf('remove_own_run_worktree() {', start)) + 3);
   const trap = script.match(/^trap "[^"]*remove_own_run_worktree[^"]*" EXIT$/m)?.[0];
@@ -732,7 +770,7 @@ test('local run worktree cleanup keeps the exit status when auth cleanup or a wa
       for (const dirty of [true, false]) {
         const runDir = join(root, `run-${status}-${stderr}-${dirty}`);
         mkdirSync(runDir);
-        const source = `ROOT="$1"; RUN_DIR="$2"; HEAD_SHA="$3"; PREPARE_ONLY=false
+        const source = `ROOT="$1"; RUN_DIR="$2"; HEAD_SHA="$3"; PREPARE_ONLY=false; ENGINE_DIR='${resolve(__dirname, '../engine')}'
 WORKTREE="$RUN_DIR/worktree"; SETUP_LOG="$RUN_DIR/setup.log"
 cleanup_auth_copy() { echo "warning: could not remove the auth copy" >&2; return 1; }
 ${cleanup}
@@ -766,12 +804,12 @@ test('local run worktree cleanup keeps a worktree recreated at the run\'s path',
   git(root, '-c', 'user.name=Test', '-c', 'user.email=test@example.test', 'commit', '-q', '-m', 'base');
   const head = git(root, 'rev-parse', 'HEAD');
   const script = readFileSync(resolve(__dirname, '../engine/run-local.sh'), 'utf8');
-  const start = script.indexOf('WORKTREE_GIT_DIR=""\nRUN_TOKEN=');
+  const start = script.indexOf('WORKTREE_GIT_DIR=""\ncreate_own_run_worktree() {');
   assert.ok(start >= 0);
   const cleanup = script.slice(start, script.indexOf('\n}\n', script.indexOf('remove_own_run_worktree() {', start)) + 3);
   const runDir = join(root, 'run');
   mkdirSync(runDir);
-  const source = `ROOT="$1"; RUN_DIR="$2"; HEAD_SHA="$3"; PREPARE_ONLY=false
+  const source = `ROOT="$1"; RUN_DIR="$2"; HEAD_SHA="$3"; PREPARE_ONLY=false; ENGINE_DIR='${resolve(__dirname, '../engine')}'
 WORKTREE="$RUN_DIR/worktree"; SETUP_LOG="$RUN_DIR/setup.log"
 ${cleanup}
 create_own_run_worktree
