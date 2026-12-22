@@ -75,12 +75,31 @@ function indexDigest(root) {
   return crypto.createHash('sha256').update(git(root, ['ls-files', '--stage', '-z'])).digest('hex');
 }
 
+// One reflog entry: old and new object, identity, time, zone, then a tab and the message if there is one.
+const REFLOG_ENTRY = /^([0-9a-f]+) ([0-9a-f]+) ([^\t\n]*) (\d+) ([+-]\d{4})(?:\t(.*))?$/;
+
+// Git rewrites every worktree's reflogs when it expires entries (`git gc`, `git maintenance`, which a fetch in any
+// checkout of the repository can start). The rewrite adds a tab before an empty message, which `git worktree add`
+// leaves out, so the same entries are compared, not their bytes. An extra, missing or changed entry still differs,
+// and a line that isn't an entry keeps its bytes.
+function reflogEntries(bytes) {
+  return bytes.toString('latin1').split('\n').filter((line) => line !== '').map((line) => {
+    const entry = REFLOG_ENTRY.exec(line);
+    return entry === null ? `line:${line}` : `entry:${[...entry.slice(1, 6), entry[6] ?? ''].join('\0')}`;
+  }).join('\n');
+}
+
 function gitFolderDigest(folder) {
   const hash = crypto.createHash('sha256');
   for (const [name, stat] of entries(folder)) {
-    if (name.toString('latin1') === 'index') continue;
+    const text = name.toString('latin1');
+    if (text === 'index') continue;
     hash.update(name).update('\0');
-    hash.update(stat.isFile() ? fs.readFileSync(Buffer.concat([Buffer.from(`${folder}/`), name])) : `type:${stat.mode}`);
+    if (!stat.isFile()) hash.update(`type:${stat.mode}`);
+    else {
+      const bytes = fs.readFileSync(Buffer.concat([Buffer.from(`${folder}/`), name]));
+      hash.update(text.startsWith('logs/') ? reflogEntries(bytes) : bytes);
+    }
     hash.update('\n');
   }
   return hash.digest('hex');
