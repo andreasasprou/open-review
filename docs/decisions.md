@@ -1110,7 +1110,8 @@ only when the PR's own change differs, and then only that part.
   file leaves the PR's patch with the reviewed result.
 - A conflict resolution, a hand edit, a binary file or a mode change is
   reviewed again, as before, on that file's whole PR patch. When the PR only
-  dropped reviewed changes, that patch is empty and the review is full.
+  dropped reviewed changes, that patch is empty, so the diff starts at the
+  settled head.
 - It needs Git 2.44 (`merge-file --object-id --diff-algorithm`). An older Git
   reviews the file again.
 - Accepted risk: a base-branch change in the same file can break the PR

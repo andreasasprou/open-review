@@ -173,16 +173,21 @@ test("a change the base branch took over whole stays reviewed", cleanMergeProof,
 	}
 });
 
-test("after the base moved, a PR that only dropped a reviewed change gets a full review", (t) => {
-	const { run, commit, lines, base, scope } = repository(t);
+// Review P1: with the base moved, a drop alone gave an empty scoped patch, and a full review would lose a block's open findings.
+test("after the base moved, a PR that only dropped a reviewed change is reviewed from the settled head", cleanMergeProof, (t) => {
+	const { run, git, commit, lines, base, scope } = repository(t);
 	const reviewed = commit({ "src/a.ts": lines("a").replace("a 3\n", "a 3 changed\n"), "src/b.ts": lines("b").replace("b 3\n", "b 3 changed\n") });
 	run("checkout", "-q", "main");
-	const main = commit({ "docs/guide.md": "moved\n" }, "main moves");
+	const main = commit({ "src/a.ts": lines("a").replace("a 35\n", "a 35 on main\n") }, "main moves");
 	run("checkout", "-q", "feature");
 	run("merge", "-q", "--no-edit", "main");
 	const dropped = commit({ "src/b.ts": lines("b") }, "drop b.ts");
-	assert.deepEqual(scope({ baseSha: main, headSha: dropped, latest: passed(reviewed, base) }),
-		{ mode: "full", reason: "reviewed_change_dropped", files: [] });
+	const ledger = "/runs/pr-1-blocked/local-settlement.json";
+	const expected = { mode: "incremental", diffBase: reviewed, from: reviewed, settlement: URL, files: ["src/b.ts"] };
+	assert.deepEqual(scope({ baseSha: main, headSha: dropped, latest: passed(reviewed, base) }), { ...expected, reason: "since_passed_review" });
+	assert.deepEqual(scope({ baseSha: main, headSha: dropped, latest: passed(reviewed, base, { gate: "BLOCK" }), ledger }),
+		{ ...expected, reason: "since_blocked_review", ledger });
+	assert.match(git(["diff", reviewed, dropped, "--", "src/b.ts"]), /^-b 3 changed$/m);
 });
 
 test("without Git's clean-merge proof, a file both sides changed is reviewed again", (t) => {

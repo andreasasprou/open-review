@@ -95,7 +95,7 @@ function parseState(state) {
 
 // The state of a path the PR leaves equal to its base: the same file on both sides, or none.
 function unchangedState(git, tree, path) {
-	const [, mode, blob] = /^([0-7]{6}) blob ([0-9a-f]{40,64})\t/u.exec(git(["ls-tree", "-z", tree, "--", `:(literal)${path}`])) ?? [];
+	const [, mode, blob] = /^([0-7]{6}) (?:blob|commit) ([0-9a-f]{40,64})\t/u.exec(git(["ls-tree", "-z", tree, "--", `:(literal)${path}`])) ?? [];
 	return blob === undefined ? null : { baseMode: mode, mode, base: blob, result: blob, status: "M" };
 }
 
@@ -255,11 +255,12 @@ function classify({ git, baseRef, baseSha, headSha, docsPaths = [], latest = nul
 	// When the base moved in between, a diff from the passed head would hide a
 	// base-branch change the PR dropped; review those files' whole PR patch.
 	const baseMoved = latest.base.mergeBase !== mergeBase;
-	// That patch has nothing to show when the PR only dropped reviewed changes.
-	if (baseMoved && empty) return full("reviewed_change_dropped");
+	// When the PR only dropped reviewed changes, that patch is empty and hides
+	// nothing: those files equal the base. The diff from the passed head shows the drop.
+	const fromBase = baseMoved && !empty;
 	const since = latest.gate === "BLOCK" ? "since_blocked_review" : "since_passed_review";
-	return { mode: "incremental", reason: baseMoved ? `${since}_base_moved` : since,
-		diffBase: baseMoved ? mergeBase : latest.head, ...scope };
+	return { mode: "incremental", reason: fromBase ? `${since}_base_moved` : since,
+		diffBase: fromBase ? mergeBase : latest.head, ...scope };
 }
 
 function readComments(file) {
