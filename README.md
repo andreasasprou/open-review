@@ -123,10 +123,10 @@ ChatGPT login (`codex login`).
 
 A publishing run reviews only what changed since the PR's last settlement on
 the same base branch, whether it passed or blocked. When every file of the PR
-has the same base and result blobs as at the settled head (a rerun, or a rebase
-or merge that left the PR's files alone), it carries that result without a
+carries the same change as at the settled head (a rerun, or a clean rebase or
+merge, even when the base branch edited the same files), it carries that result without a
 model. When the settled head is an ancestor of the current head, the parent
-alone reviews the files that changed, at `high` reasoning within 10 minutes
+alone reviews the files that changed, at `high` reasoning within 15 minutes
 (`OPEN_REVIEW_INCREMENTAL_REASONING`, `OPEN_REVIEW_INCREMENTAL_TIMEOUT`); if the
 base moved in between, it reads those files' whole PR patch. After a block,
 both need that run's saved ledger in the same checkout: a carry keeps its open
