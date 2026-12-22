@@ -609,13 +609,14 @@ exit 1
 // status 3. Only the parent runs Codex (no focused or rules workers). `setup` configures the repository first: `hooks`
 // installs hooks and a filter that must not run while the engine creates, checks or removes its worktree.
 const commit = 'git -c user.name=t -c user.email=t@t commit -q --allow-empty -m x';
-for (const { name, work = ':', setup = null, credential = true, prepare = false, kept = null, moved = null, before = null } of [
+for (const { name, work = ':', setup = null, credential = true, prepare = false, workers = false, kept = null, moved = null, before = null } of [
   { name: 'removed when clean, before the engine writes .codex-ci', credential: false },
   { name: 'kept, with its .codex-ci, for a prepared reproduction', prepare: true, kept: '.codex-ci/review-prompt.md' },
   { name: 'removed after a failed review, its .codex-ci moved to the run directory', moved: 'review-prompt.md' },
-  { name: 'removed, keeping a file someone added to .codex-ci in the run directory',
-    work: 'echo work > .codex-ci/notes.txt', moved: 'notes.txt' },
-  { name: 'removed without running a hook or a filter', setup: 'hooks', moved: 'review-prompt.md' },
+  { name: 'removed after a failed review with focused and rules workers', workers: true, moved: 'focused-workers.json' },
+  { name: 'kept with a file the engine never writes in .codex-ci', work: 'echo work > .codex-ci/notes.txt', kept: '.codex-ci/notes.txt' },
+  { name: 'removed without running a hook', setup: 'hooks', moved: 'review-prompt.md' },
+  { name: 'kept, without running its clean filter, when a Git filter applies', setup: 'filter', kept: 'source.txt' },
   { name: 'kept with an untracked file', work: 'echo work > notes.txt', kept: 'notes.txt' },
   { name: 'kept with an ignored file', work: 'echo work > local.env', kept: 'local.env' },
   { name: 'kept with a tracked edit', work: 'echo edit >> source.txt', kept: 'source.txt' },
@@ -629,8 +630,15 @@ for (const { name, work = ':', setup = null, credential = true, prepare = false,
   { name: 'kept after a commit and a reset back to the reviewed head',
     work: `${commit} && git reset -q --hard HEAD~1 && [ "$(git rev-parse HEAD)" = "$REVIEWED" ]`, kept: '.git' },
   { name: 'kept with ORIG_HEAD naming a commit after its reflog entry expired',
-    work: `${commit} && git reset -q --hard HEAD~1 && git reflog expire --expire-unreachable=now HEAD && ` +
-      '[ "$(git reflog --format=%H HEAD | wc -l)" -eq 1 ] && git rev-parse -q --verify ORIG_HEAD', kept: '.git' },
+    work: 'made="$(git -c user.name=t -c user.email=t@t commit-tree -p HEAD -m x "HEAD^{tree}")" && ' +
+      'git reset -q --soft "$made" && git reset -q --soft "$REVIEWED" && git reflog expire --expire-unreachable=now HEAD && ' +
+      '[ "$(git reflog --format=%H HEAD | wc -l)" -eq 1 ] && [ "$(git rev-parse ORIG_HEAD)" = "$made" ]', kept: '.git' },
+  { name: 'kept with a change only staged',
+    work: 'oid="$(echo personal | git hash-object -w --stdin)" && git update-index --add --cacheinfo 100644,"$oid",staged.txt',
+    kept: '.git' },
+  { name: 'kept with a file removed from the index only', work: 'git rm -q --cached source.txt', kept: 'source.txt' },
+  { name: 'kept when moved away and replaced by a link', work: 'cd .. && mv worktree moved && ln -s "$PWD/moved" worktree',
+    kept: 'source.txt' },
   { name: 'kept with a worktree-private ref',
     work: 'git update-ref refs/worktree/saved "$(git -c user.name=t -c user.email=t@t commit-tree -p HEAD -m x "HEAD^{tree}")"',
     kept: '.git' },
@@ -693,6 +701,8 @@ exit 3
 case "$PWD" in */worktree) echo ${hook} >> '${ranOutsideCreation}'; echo hooked > local.env;; esac
 `, { mode: 0o755 });
       }
+    }
+    if (setup === 'filter') {
       // Checking out needs the smudge filter; once Codex ran, nothing may run the clean filter.
       writeFileSync(join(f.root, '.git/info/attributes'), 'source.txt filter=probe\n');
       git(f.root, 'config', 'filter.probe.smudge', 'cat');
@@ -708,7 +718,8 @@ case "$PWD" in */worktree) echo ${hook} >> '${ranOutsideCreation}'; echo hooked 
     mkdirSync(codexHome);
     if (credential) writeFileSync(join(codexHome, 'auth.json'), '{}');
     const result = spawnSync('bash', [join(engineRepo, 'engine/run-local.sh'), '--pr', '7',
-      '--rules', '.open-review/rules.md', '--allow-modified-runner', '--focused-workers', '0', '--rules-worker', 'false',
+      '--rules', '.open-review/rules.md', '--allow-modified-runner',
+      '--focused-workers', workers ? '1' : '0', '--rules-worker', workers ? 'true' : 'false',
       ...(prepare ? ['--prepare-only'] : [])], {
       cwd: f.root,
       env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, CODEX_HOME: codexHome, CODEX_CLI_VERSION: '9.9.9' },
@@ -720,8 +731,11 @@ case "$PWD" in */worktree) echo ${hook} >> '${ranOutsideCreation}'; echo hooked 
       assert.ok(!existsSync(ran), output);
     } else if (credential) {
       assert.equal(result.status, 3, output);
-      assert.equal(readFileSync(ran, 'utf8'), 'ran\n', output);
-      assert.equal(readFileSync(worked, 'utf8'), 'ok\n', output);
+      if (workers) assert.ok(readFileSync(ran, 'utf8').split('\n').length > 2, output);
+      else {
+        assert.equal(readFileSync(ran, 'utf8'), 'ran\n', output);
+        assert.equal(readFileSync(worked, 'utf8'), 'ok\n', output);
+      }
     } else {
       assert.notEqual(result.status, 0, output);
       assert.match(result.stderr, /auth\.json not found/);
@@ -741,10 +755,47 @@ case "$PWD" in */worktree) echo ${hook} >> '${ranOutsideCreation}'; echo hooked 
       assert.ok(!registered);
     }
     if (moved) assert.ok(existsSync(join(runDir, 'codex-ci', moved)), output);
+    if (workers) assert.ok(existsSync(join(runDir, 'codex-ci', 'focused-worker-0.stderr.log')), output);
     if (before) assert.equal(readFileSync(join(runDir, 'codex-ci-before-run', before), 'utf8'), 'side\n', output);
     assert.ok(!existsSync(ranOutsideCreation), existsSync(ranOutsideCreation) ? readFileSync(ranOutsideCreation, 'utf8') : '');
   });
 }
+
+// A run's cleanup keeps the worktree when .codex-ci holds a name the engine doesn't write, so every name its
+// steps write there must be in scratch-files.cjs, and its JavaScript writers take theirs from that module.
+test('every file the engine names in .codex-ci is one scratch-files.cjs lists', () => {
+  const { isEngineFile } = require('../engine/scratch-files.cjs');
+  const engine = resolve(__dirname, '../engine');
+  const sources = ['run-local.sh', ...require('node:fs').readdirSync(engine).filter((file) => /\.(cjs|py)$/.test(file))]
+    .filter((file) => file !== 'scratch-files.cjs');
+  const named = new Set();
+  for (const file of sources) {
+    const text = readFileSync(join(engine, file), 'utf8');
+    for (const [, name] of text.matchAll(/\.codex-ci\/([A-Za-z0-9._-]+)/g)) named.add(name);
+    assert.doesNotMatch(text, /focused-worker-\$\{/, `${file} builds a worker file name itself`);
+  }
+  assert.ok(named.size >= 15, [...named].join(' '));
+  assert.deepEqual([...named].filter((name) => !isEngineFile(name)), []);
+});
+
+// Where file times have only whole seconds, a same-size edit can keep them, so no such checkout is ever removed.
+test('a checkout on a filesystem with whole-second times is never proved unchanged', (t) => {
+  const { snapshot, verify } = require('../engine/run-worktree.cjs');
+  const root = mkdtempSync(join(tmpdir(), 'open-review-coarse-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  git(root, 'init', '-q');
+  writeFileSync(join(root, 'source.txt'), 'base\n');
+  git(root, 'add', 'source.txt');
+  git(root, '-c', 'user.name=Test', '-c', 'user.email=test@example.test', 'commit', '-q', '-m', 'base');
+  const worktree = join(root, 'worktree');
+  git(root, '-c', 'core.hooksPath=/dev/null', 'worktree', 'add', '-q', '--detach', worktree, 'HEAD');
+  const folder = git(worktree, 'rev-parse', '--absolute-git-dir');
+  assert.equal(verify(worktree, folder, snapshot(worktree, folder)), null);
+  for (const file of ['source.txt', '.git']) require('node:fs').utimesSync(join(worktree, file), 1_700_000_000, 1_700_000_000);
+  const coarse = snapshot(worktree, folder);
+  assert.equal(coarse.uncertain, 'its filesystem keeps only whole-second times');
+  assert.equal(verify(worktree, folder, coarse), 'its filesystem keeps only whole-second times');
+});
 
 // The cleanup runs in the EXIT trap under `set -e`: neither an auth cleanup that fails nor a warning it can't
 // write, to a closed descriptor or to a pipe nobody reads, may replace the run's exit status or skip the

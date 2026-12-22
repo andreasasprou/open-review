@@ -6,6 +6,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { spawnSync } = require("node:child_process");
 const { unquoteGitPath } = require("./inventory-diff.cjs");
+const { ENGINE_FILES } = require("./scratch-files.cjs");
 
 const CODE = /\.(?:[cm]?[jt]sx?|py|go|rs|java|rb|php|tf|yaml|yml|json)$/;
 const TEST = /(^|\/)(?:__tests__|test|tests|fixtures|evals?)\/|\.(?:test|spec|stories)\.[cm]?[jt]sx?$|(?:^|\/)test_[^/]*\.py$|_test\.py$/;
@@ -407,8 +408,8 @@ function writeOutputs(patchPath, repoRoot) {
   const items = obligations(fs.readFileSync(patchPath, "utf8"), repoRoot);
   const output = path.join(repoRoot, ".codex-ci");
   fs.mkdirSync(output, { recursive: true });
-  fs.writeFileSync(path.join(output, "change-impact.json"), JSON.stringify(items, null, 2) + "\n");
-  fs.writeFileSync(path.join(output, "change-impact.md"), renderMarkdown(items));
+  fs.writeFileSync(path.join(output, ENGINE_FILES.changeImpactJson), JSON.stringify(items, null, 2) + "\n");
+  fs.writeFileSync(path.join(output, ENGINE_FILES.changeImpactMarkdown), renderMarkdown(items));
 }
 
 module.exports = { obligations, renderMarkdown, writeOutputs };

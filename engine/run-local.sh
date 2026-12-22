@@ -302,6 +302,7 @@ TRUSTED_RUNNER_FILES=(
   "resume.cjs"
   "retain-local-run.sh"
   "run-worktree.cjs"
+  "scratch-files.cjs"
   "output-schema.json"
   "focused-worker-schema.json"
   "focused-worker-prompt.txt"
@@ -490,17 +491,18 @@ ACTIVE_CODEX_HOME=""
 WORKER_HOME_ROOT=""
 WORKER_PID=""
 
-# The run's own worktree, removed when the run exits, however it exits, and kept, with a warning, unless every
-# check passes:
-# - its HEAD never moved: the reviewed head, with only the creation entry in its reflog;
-# - run-worktree.cjs finds it exactly as created, from the filesystem: the same folder, every entry unchanged down
-#   to its inode and times (outside .codex-ci, the engine's working folder), so a worktree replaced or recreated at
-#   this path differs, and no name added or removed in Git's folder for it. It held only what Git checked out.
-# Nothing in the check runs a hook or a filter, and the removal is `--force` so that Git's own cleanliness check,
-# which runs filters, doesn't run either: the snapshot is the proof. .codex-ci is moved to the run directory with
-# the run's other files, whatever it holds. A locked worktree is never removed. A prepared reproduction keeps its
-# worktree for whoever asked for it. The exit trap calls this as `|| true` with SIGPIPE ignored: a check or a
-# warning that fails must not replace the run's exit status.
+# The run's own worktree, removed when the run exits, however it exits, and kept, with a warning, whenever
+# anything is uncertain. run-worktree.cjs snapshots it right after creation and, at exit, must find it exactly as
+# created: the same folder, every entry (outside .codex-ci, the engine's working folder) down to its inode and
+# times, its index, and every file in Git's folder for it (HEAD, its reflog, ORIG_HEAD, refs). .codex-ci may hold
+# only files the engine writes (scratch-files.cjs). A checkout it can never prove unchanged is kept for good: one
+# with a Git filter, files Git didn't check out, a pre-existing .codex-ci, or whole-second file times. HEAD must
+# still be the reviewed head. Hooks are off while it is created and checked, and nothing in the check runs a
+# filter. .codex-ci is then moved to the run directory with the run's other files, and the removal is Git's
+# plain `git worktree remove`, which refuses a worktree with any change or untracked file, or a locked one.
+# What remains is a writer racing the removal itself: it assumes nothing else writes into a run's worktree as the
+# run exits. A prepared reproduction keeps its worktree for whoever asked for it. The exit trap calls this as
+# `|| true` with SIGPIPE ignored: a check or a warning that fails must not replace the run's exit status.
 WORKTREE_GIT_DIR=""
 create_own_run_worktree() {
   local folder
@@ -517,7 +519,6 @@ remove_own_run_worktree() {
   if [ "$PREPARE_ONLY" = "true" ] || [ ! -d "$WORKTREE" ] || [ -z "$WORKTREE_GIT_DIR" ]; then return 0; fi
   local git_plain=(git -c core.hooksPath=/dev/null -c core.fsmonitor=false)
   if [ "$("${git_plain[@]}" -C "$WORKTREE" rev-parse HEAD 2>/dev/null)" != "$HEAD_SHA" ] ||
-    [ "$("${git_plain[@]}" -C "$WORKTREE" reflog --format=%H HEAD 2>/dev/null | wc -l | tr -d ' ')" != 1 ] ||
     ! node "$ENGINE_DIR/run-worktree.cjs" verify "$WORKTREE" "$WORKTREE_GIT_DIR" "$RUN_DIR/worktree-snapshot.json" \
       2>>"$SETUP_LOG"; then
     echo "warning: kept worktree $WORKTREE: it isn't exactly as this run created it; see $SETUP_LOG" >&2
@@ -529,7 +530,7 @@ remove_own_run_worktree() {
       return 0
     fi
   fi
-  "${git_plain[@]}" -C "$ROOT" worktree remove --force "$WORKTREE" >>"$SETUP_LOG" 2>&1 ||
+  "${git_plain[@]}" -C "$ROOT" worktree remove "$WORKTREE" >>"$SETUP_LOG" 2>&1 ||
     echo "warning: kept worktree $WORKTREE: git could not remove it (its .codex-ci is in $RUN_DIR/codex-ci); see $SETUP_LOG" >&2
 }
 

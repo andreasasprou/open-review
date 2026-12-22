@@ -1,15 +1,18 @@
 'use strict';
 
-// Proves a local run's worktree is exactly as the run created it, from the filesystem alone, so the proof runs
-// no Git hook or filter. `snapshot` records it right after `git worktree add`; `verify` compares at exit.
+// Decides whether a local run's worktree is exactly as the run created it. `snapshot` records it right after
+// `git worktree add`; `verify` compares at exit. Anything uncertain keeps the worktree. Nothing here runs a Git hook
+// or filter: Git is asked only to read its index and attributes, and for status only once no filter applies.
 //
-// - Every entry under the worktree, by its name in bytes, its type, mode, device and inode, and for anything but
-//   a directory its size and its modification and change times, leaving out the engine's own `.codex-ci`. A new,
-//   removed, edited, touched or copied entry differs, and so does a worktree replaced or recreated at its path:
-//   no copy keeps a change time, and the inode tells a copy apart where times have only whole seconds.
-// - The names in Git's folder for the worktree, where a reset leaves ORIG_HEAD and worktree-private refs live.
-// - `foreign`: the worktree held something Git didn't check out (a filter's or a checkout's side effect, or a
-//   `.codex-ci` already there). Such a worktree is always kept.
+// - `uncertain` at creation keeps it for good: a `.codex-ci` already there, anything Git didn't check out, a
+//   checkout that differs from the reviewed commit, a filter on any file (filters run code on every check), or a
+//   filesystem with whole-second times, where a same-size edit can keep its times.
+// - The worktree's own folder, by device and inode, never a link: a worktree moved, replaced or linked differs.
+// - Every entry under it, by its name in bytes, its type, mode, device and inode, and for anything but a directory
+//   its size and its modification and change times, leaving out the engine's own `.codex-ci`.
+// - Git's index for it, entry by entry, so a change only staged differs.
+// - Every file in Git's folder for it but the index, by name and contents: HEAD, its reflog, ORIG_HEAD, refs.
+// - At `verify`, `.codex-ci` holds only regular files named in scratch-files.cjs.
 //
 //   node run-worktree.cjs snapshot <worktree> <git-folder>             (JSON on stdout)
 //   node run-worktree.cjs verify <worktree> <git-folder> <snapshot>    (exit 0 when unchanged, 1 when not)
@@ -17,8 +20,14 @@
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const { execFileSync } = require('node:child_process');
+const { isEngineFile } = require('./scratch-files.cjs');
 
 const SCRATCH = '.codex-ci';
+
+function git(root, args, input) {
+  return execFileSync('git', ['--no-optional-locks', '-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false',
+    '-c', 'core.untrackedCache=false', '-C', root, ...args], { input, maxBuffer: 1 << 30 });
+}
 
 /** Every entry below `root`, depth first, as [relative name in bytes, lstat]; links are never followed. */
 function entries(root) {
@@ -37,53 +46,97 @@ function entries(root) {
   return found.sort(([a], [b]) => Buffer.compare(a, b));
 }
 
-function describe(stat) {
-  const identity = [stat.mode, stat.dev, stat.ino];
-  return (stat.isDirectory() ? identity : [...identity, stat.size, stat.mtimeNs, stat.ctimeNs]).join(':');
+function isScratch(name) {
+  const text = name.toString('latin1');
+  return text === SCRATCH || text.startsWith(`${SCRATCH}/`);
 }
 
 function worktreeDigest(root) {
   const hash = crypto.createHash('sha256');
+  let subSecond = false;
   for (const [name, stat] of entries(root)) {
-    const text = name.toString('latin1');
-    if (text === SCRATCH || text.startsWith(`${SCRATCH}/`)) continue;
-    hash.update(name).update('\0').update(describe(stat)).update('\n');
+    if (isScratch(name)) continue;
+    const identity = [stat.mode, stat.dev, stat.ino];
+    if (!stat.isDirectory()) {
+      identity.push(stat.size, stat.mtimeNs, stat.ctimeNs);
+      subSecond ||= stat.mtimeNs % 1_000_000_000n !== 0n;
+    }
+    hash.update(name).update('\0').update(identity.join(':')).update('\n');
+  }
+  return { digest: hash.digest('hex'), subSecond };
+}
+
+function rootIdentity(root) {
+  const stat = fs.lstatSync(root, { bigint: true });
+  return stat.isDirectory() ? `${stat.dev}:${stat.ino}` : null;
+}
+
+function indexDigest(root) {
+  return crypto.createHash('sha256').update(git(root, ['ls-files', '--stage', '-z'])).digest('hex');
+}
+
+function gitFolderDigest(folder) {
+  const hash = crypto.createHash('sha256');
+  for (const [name, stat] of entries(folder)) {
+    if (name.toString('latin1') === 'index') continue;
+    hash.update(name).update('\0');
+    hash.update(stat.isFile() ? fs.readFileSync(Buffer.concat([Buffer.from(`${folder}/`), name])) : `type:${stat.mode}`);
+    hash.update('\n');
   }
   return hash.digest('hex');
 }
 
-function gitFolderNames(folder) {
-  return entries(folder).map(([name]) => name.toString('latin1'));
-}
-
-/** True when the worktree holds anything besides `.git` that isn't a tracked path or a folder holding one. */
-function holdsForeign(root) {
-  const tracked = execFileSync('git', ['-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false', '-C', root, 'ls-files', '-z'],
-    { maxBuffer: 1 << 30 }).toString('latin1').split('\0').filter(Boolean);
+/** Why this checkout can never be proved unchanged, or null. */
+function uncertainty(root, subSecond) {
+  const tracked = git(root, ['ls-files', '-z']).toString('latin1').split('\0').filter(Boolean);
   const files = new Set(tracked);
   const folders = new Set();
   for (const file of tracked) {
     for (let at = file.indexOf('/'); at !== -1; at = file.indexOf('/', at + 1)) folders.add(file.slice(0, at));
   }
-  return entries(root).some(([name, stat]) => {
+  for (const [name, stat] of entries(root)) {
     const text = name.toString('latin1');
-    if (text === '.git') return false;
-    return !(files.has(text) || (stat.isDirectory() && folders.has(text)));
-  });
+    if (isScratch(name)) return `a ${SCRATCH} was there before the run`;
+    if (text !== '.git' && !(files.has(text) || (stat.isDirectory() && folders.has(text)))) return 'checking out left files Git did not check out';
+  }
+  const attributes = git(root, ['check-attr', '-z', '--stdin', 'filter'], tracked.join('\0')).toString('latin1').split('\0');
+  for (let at = 2; at < attributes.length; at += 3) {
+    if (attributes[at] !== 'unspecified' && attributes[at] !== 'unset') return 'a Git filter applies to its files';
+  }
+  if (git(root, ['status', '--porcelain', '-z', '--ignored=matching', '--untracked-files=all']).length > 0) {
+    return 'the checkout differs from the reviewed commit';
+  }
+  if (tracked.length > 0 && !subSecond) return 'its filesystem keeps only whole-second times';
+  return null;
 }
 
 function snapshot(root, folder) {
+  const worktree = worktreeDigest(root);
   return {
-    worktree: worktreeDigest(root),
-    gitFolder: gitFolderNames(folder),
-    foreign: holdsForeign(root),
+    root: rootIdentity(root),
+    worktree: worktree.digest,
+    index: indexDigest(root),
+    gitFolder: gitFolderDigest(folder),
+    uncertain: uncertainty(root, worktree.subSecond),
   };
 }
 
+/** True when `.codex-ci` is absent, or a folder holding only regular files the engine writes. */
+function scratchIsEngineOwn(root) {
+  const scratch = `${root}/${SCRATCH}`;
+  let stat;
+  try { stat = fs.lstatSync(scratch); } catch (error) { if (error.code === 'ENOENT') return true; throw error; }
+  if (!stat.isDirectory()) return false;
+  return fs.readdirSync(scratch, { withFileTypes: true }).every(entry => entry.isFile() && isEngineFile(entry.name));
+}
+
 function verify(root, folder, recorded) {
-  if (recorded.foreign) return 'it held files Git did not check out when the run created it';
-  if (worktreeDigest(root) !== recorded.worktree) return 'its files changed';
-  if (JSON.stringify(gitFolderNames(folder)) !== JSON.stringify(recorded.gitFolder)) return 'its Git folder changed';
+  if (recorded.uncertain !== null) return recorded.uncertain;
+  if (recorded.root === null || rootIdentity(root) !== recorded.root) return 'its folder was moved, replaced or linked';
+  if (!scratchIsEngineOwn(root)) return `its ${SCRATCH} holds something the engine does not write`;
+  if (worktreeDigest(root).digest !== recorded.worktree) return 'its files changed';
+  if (indexDigest(root) !== recorded.index) return 'its index changed';
+  if (gitFolderDigest(folder) !== recorded.gitFolder) return 'its Git folder changed';
   return null;
 }
 
