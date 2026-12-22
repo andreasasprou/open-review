@@ -588,7 +588,7 @@ test("the local runner settles a carried or skipped head without a model, under 
 	const { head, base, passedHead } = carried;
 	assert.equal(carried.read("posted.md"), `<!-- ${MARKER} head=${head} -->\n\n` +
 		"Merge gate: **PASS** — 0 open findings, none requiring a fix or owner decision.\nModel verdict (display only): `carried`\n\n" +
-		`Review scope: carried from ${passedHead} (passed settlement https://example.test/c/9). This head's patch is the same file for file.\n` +
+		`Review scope: carried from ${passedHead} (passed settlement https://example.test/c/9). This head carries the same change in every file.\n` +
 		`Review base: \`main\` at ${base}.\n\n` +
 		`Local Code Review settlement: head=${head}; runner=trusted-local; review_scope=carry; scope_base=${passedHead}; model=none.\n`);
 	assert.equal(carried.read("status"), "success|Merge gate: PASS — carried from cccccccc");
