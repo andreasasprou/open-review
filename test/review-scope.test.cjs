@@ -121,19 +121,54 @@ test("a rerun, or a rebase or merge that left the PR's files alone, carries the 
 	assert.equal(scope({ baseSha: main, headSha: reviewed, latest: passed(reviewed, base) }).reason, "same_head");
 });
 
-test("when the base branch also changed a PR file, the pass is not carried", (t) => {
+// Decision review-once: only the PR's own change needs another review.
+test("when the base branch also changed a PR file, a clean merge or rebase carries the pass", (t) => {
 	const { run, commit, lines, base, scope } = repository(t);
 	const reviewed = commit({ "src/a.ts": lines("a").replace("a 3\n", "a 3 changed\n") });
 	run("checkout", "-q", "main");
 	const main = commit({ "src/a.ts": lines("a").replace("a 35\n", "a 35 on main\n") }, "main moves");
+	const carried = { mode: "carry", reason: "same_patch", from: reviewed, settlement: URL, files: [] };
 	run("checkout", "-qb", "rebased", reviewed);
 	run("rebase", "-q", "main");
-	assert.equal(scope({ baseSha: main, headSha: run("rev-parse", "HEAD"), latest: passed(reviewed, base) }).reason, "passed_head_rewritten");
+	assert.deepEqual(scope({ baseSha: main, headSha: run("rev-parse", "HEAD"), latest: passed(reviewed, base) }), carried);
 	run("checkout", "-q", "feature");
 	run("merge", "-q", "--no-edit", "main");
-	assert.deepEqual(scope({ baseSha: main, headSha: run("rev-parse", "HEAD"), latest: passed(reviewed, base) }), {
-		mode: "incremental", reason: "since_passed_review_base_moved", diffBase: main, from: reviewed, settlement: URL, files: ["src/a.ts"],
-	});
+	assert.deepEqual(scope({ baseSha: main, headSha: run("rev-parse", "HEAD"), latest: passed(reviewed, base) }), carried);
+	const ledger = "/runs/pr-1-blocked/local-settlement.json";
+	assert.deepEqual(scope({ baseSha: main, headSha: run("rev-parse", "HEAD"), latest: passed(reviewed, base, { gate: "BLOCK" }), ledger }),
+		{ ...carried, ledger });
+});
+
+test("after a merge, only the files resolved or edited by hand are reviewed again", (t) => {
+	const { run, commit, lines, base, scope } = repository(t);
+	const reviewed = commit({ "src/a.ts": lines("a").replace("a 3\n", "a 3 changed\n"), "src/b.ts": lines("b").replace("b 3\n", "b 3 changed\n") });
+	run("checkout", "-q", "main");
+	const main = commit({ "src/a.ts": lines("a").replace("a 35\n", "a 35 on main\n"), "src/b.ts": lines("b").replace("b 3\n", "b 3 on main\n") }, "main moves");
+	run("checkout", "-q", "feature");
+	assert.throws(() => run("merge", "-q", "--no-edit", "main"), "src/b.ts conflicts");
+	const resolved = commit({ "src/b.ts": lines("b").replace("b 3\n", "b 3 on main, changed\n") }, "resolve");
+	const incremental = { mode: "incremental", reason: "since_passed_review_base_moved", diffBase: main, from: reviewed, settlement: URL };
+	assert.deepEqual(scope({ baseSha: main, headSha: resolved, latest: passed(reviewed, base) }), { ...incremental, files: ["src/b.ts"] });
+	const edited = commit({ "src/a.ts": lines("a").replace("a 3\n", "a 3 changed\n").replace("a 20\n", "a 20 slipped in\n").replace("a 35\n", "a 35 on main\n") });
+	assert.deepEqual(scope({ baseSha: main, headSha: edited, latest: passed(reviewed, base) }), { ...incremental, files: ["src/a.ts", "src/b.ts"] });
+});
+
+// An edit in one of two identical regions, moved to the other while the base also changed the file.
+test("after the base changed the file, an edit moved between identical regions is reviewed again", (t) => {
+	const { run, commit, scope } = repository(t);
+	const region = (edit) => `p\np\np\nblock\nsame line\n${edit}end\nq\nq\nq\n`;
+	const file = (first, second, tail = "tail") => `${region(first)}${Array.from({ length: 8 }, (_, index) => `separator ${index}\n`).join("")}${region(second)}${Array.from({ length: 8 }, () => "gap\n").join("")}${tail}\n`;
+	run("checkout", "-q", "main");
+	const start = commit({ "src/c.ts": file("", "") }, "two regions on the base branch");
+	run("checkout", "-qb", "relocated", start);
+	const reviewed = commit({ "src/c.ts": file("checked\n", "") });
+	run("checkout", "-q", "main");
+	const main = commit({ "src/c.ts": file("", "", "tail on main") }, "main moves");
+	run("checkout", "-q", "relocated");
+	run("merge", "-q", "--no-edit", "main");
+	assert.equal(scope({ baseSha: main, headSha: run("rev-parse", "HEAD"), latest: passed(reviewed, start) }).reason, "same_patch");
+	const moved = commit({ "src/c.ts": file("", "checked\n", "tail on main") });
+	assert.deepEqual(scope({ baseSha: main, headSha: moved, latest: passed(reviewed, start) }).files, ["src/c.ts"]);
 });
 
 // Review P1: incremental scope hid a base-branch fix that the PR dropped.

@@ -7,11 +7,12 @@
 // - skip: every path the PR changes matches the consumer's docs-only paths and
 //   none is on the review floor (focused-workers.cjs sensitivePaths).
 // - carry: the latest trusted settlement passed or blocked on the same base
-//   branch, and every file of the PR has the same base and result blobs as at
-//   the settled head (a rerun, or a rebase or merge that left the PR's files
-//   alone), or differs only in docs-only files.
+//   branch, and every file of the PR carries the same change as at the settled
+//   head: the same base and result blobs, or exactly the result Git's clean
+//   merge of the settled change with the new base gives; or the PR differs only
+//   in docs-only files.
 // - incremental: the latest trusted settlement passed or blocked on the same
-//   base branch at an ancestor of this head; only the files whose blobs changed
+//   base branch at an ancestor of this head; only the files whose change differs
 //   are reviewed, from the settled head, or from the current merge base when
 //   the base moved in between (so a dropped base-branch change shows).
 // - full: anything else, including a retargeted PR, a settled head that was
@@ -85,11 +86,32 @@ function fileStates(git, from, to) {
 	return states;
 }
 
-/** Files whose base or result differs between two versions of a PR. */
+const EDITED_FILE = /^:(100644|100755) \1 ([0-9a-f]{40,64}) ([0-9a-f]{40,64}) M$/u;
+
+// Whether the base branch changed a file the PR also edits, and the new result
+// is exactly Git's clean three-way merge of the reviewed edit with the new base.
+// Comparing whole results keeps an edit moved between identical regions a
+// different change. A conflict, a hand edit, a binary file, or a Git without
+// `merge-file --object-id` proves nothing, and the file is reviewed again.
+function cleanlyMerged(git, before, after) {
+	const [old, current] = [EDITED_FILE.exec(before ?? ""), EDITED_FILE.exec(after ?? "")];
+	if (old === null || current === null || old[1] !== current[1]) return false;
+	// merge-file defaults to myers; Git's own merges and rebases use histogram.
+	return ["histogram", "myers"].some((algorithm) => {
+		try {
+			return git(["merge-file", "--object-id", "--quiet", `--diff-algorithm=${algorithm}`, old[3], old[2], current[2]]).trim() === current[3];
+		} catch {
+			return false;
+		}
+	});
+}
+
+/** Files whose change differs between two versions of a PR. */
 function patchDelta(git, { before, after }) {
 	const old = fileStates(git, before.mergeBase, before.head);
 	const current = fileStates(git, after.mergeBase, after.head);
-	return [...new Set([...old.keys(), ...current.keys()])].filter((path) => old.get(path) !== current.get(path)).sort();
+	return [...new Set([...old.keys(), ...current.keys()])]
+		.filter((path) => old.get(path) !== current.get(path) && !cleanlyMerged(git, old.get(path), current.get(path))).sort();
 }
 
 function escapeExpression(text) {

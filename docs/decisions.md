@@ -43,7 +43,7 @@ decision entry behind it.
 | `worker-stage-deadline-minutes` | `13` | [rules-worker](#rules-worker) |
 | `codex-cli-version` | `0.169.1` | [codex-cli-version](#codex-cli-version), [gpt-6-2-models](#gpt-6-2-models) |
 | `review-budget-minutes` | `30` | [review-budget](#review-budget), [gpt-6-2-models](#gpt-6-2-models) |
-| Local scope after a settled review | carry an unchanged patch; otherwise incremental from a settled ancestor; after a BLOCK, only with that run's saved ledger, and a new finding outside the changed files is advisory | [review-scope](#review-scope), [converge-after-block](#converge-after-block) |
+| Local scope after a settled review | carry an unchanged patch; otherwise incremental from a settled ancestor; after a BLOCK, only with that run's saved ledger, and a new finding outside the changed files is advisory | [review-scope](#review-scope), [review-once](#review-once), [converge-after-block](#converge-after-block) |
 | Hosted scope after a settled review | incremental from the last reviewed head, where a new finding outside the files changed since the prior projection is advisory; on the head, base branch and merge base the projection settled, an owner event or a review command without `full`, `reset` or `--since` re-evaluates only the prior findings | [review-scope](#review-scope), [hosted-converge](#hosted-converge) |
 | `OPEN_REVIEW_INCREMENTAL_REASONING` (local) | `high` | [review-scope](#review-scope) |
 | `OPEN_REVIEW_INCREMENTAL_TIMEOUT` (local) | `15m` | [review-scope](#review-scope), [gpt-6-2-models](#gpt-6-2-models) |
@@ -1093,6 +1093,26 @@ recent runs on one consumer no review opened more than 3.
 - Reopen when an evaluation shows a third child finding known defects that
   the first two miss.
 
+### review-once
+
+**2026-12-22.** Owner decision: after a merge of the base branch, review again
+only when the PR's own change differs, and then only that part.
+
+- Evidence: one consumer PR was reviewed 8 more times after it passed with no
+  findings, mostly after merges of the base branch. All 8 passed. A file both
+  sides edited changes its blobs, so [review-scope](#review-scope) reviewed it
+  again even when the merge was clean.
+- Decision: a file also keeps its settled review when its new result is
+  byte for byte Git's clean three-way merge of the settled result and the new
+  base, from the settled base, with the same mode. This covers merges and
+  rebases, after a PASS or a BLOCK. A BLOCK stays a BLOCK with its open findings.
+- A conflict resolution, a hand edit, a binary file or a mode change is
+  reviewed again, as before, on that file's whole PR patch.
+- Accepted risk: a base-branch change in the same file can break the PR
+  without a textual conflict. A base change in another file already could.
+  The consumer's checks run on the combined code. `--rerun` asks for a full review.
+- Scope: local runs. Hosted reviews are unchanged.
+
 ### review-scope
 
 **2026-11-04.** Owner decision on cost, from an offline replay without a
@@ -1119,8 +1139,8 @@ changed 19 lines, about 5% of the PR.
     path with a newline in its name, or `--full-review`: a full review.
 - File identity is exact (modes and blob ids at the merge base and the
   head). Hunk text is not: an edit moved between two identical regions would
-  match. A rebase over base-branch changes to the PR's own files therefore
-  loses its carried pass.
+  match. [Review once](#review-once) also accepts Git's clean merge of a
+  settled file with the new base.
 - Every settlement uses the exact-head marker and records its base branch and
   merge base (`Review base:`); a carried or incremental one names the passed
   head and settlement it builds on. Publication refuses a settlement when
