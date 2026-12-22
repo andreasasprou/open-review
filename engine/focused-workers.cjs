@@ -5,6 +5,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { spawn } = require("node:child_process");
 const { unquoteGitPath } = require("./inventory-diff.cjs");
+const { ENGINE_FILES, workerFile } = require("./scratch-files.cjs");
 
 const TEST_SEGS = new Set(["__tests__", "test", "tests", "eval", "evals"]);
 const FIXTURE_SEGS = new Set(["fixtures", "fixture", "__fixtures__"]);
@@ -203,8 +204,8 @@ async function runWorker(slice, options) {
   fs.chmodSync(home, 0o700);
   try {
     return await new Promise((resolve, reject) => {
-      const output = path.join(options.outputDir, `focused-worker-${slice.index}.json`);
-      const log = path.join(options.outputDir, `focused-worker-${slice.index}.jsonl`);
+      const output = path.join(options.outputDir, workerFile(slice.index, 'json'));
+      const log = path.join(options.outputDir, workerFile(slice.index, 'jsonl'));
       const rules = slice.kind === "rules";
       const prompt = rules ? fs.readFileSync(path.join(__dirname, "rules-worker-prompt.txt"), "utf8")
         : fs.readFileSync(path.join(__dirname, "focused-worker-prompt.txt"), "utf8")
@@ -229,7 +230,7 @@ async function runWorker(slice, options) {
       let spawnFailed = false;
       try {
         stdoutFd = fs.openSync(log, 'w');
-        stderrFd = fs.openSync(path.join(options.outputDir, `focused-worker-${slice.index}.stderr.log`), 'w');
+        stderrFd = fs.openSync(path.join(options.outputDir, workerFile(slice.index, 'stderr.log')), 'w');
         child = spawn(options.timeoutCommand || 'timeout', args,
           { cwd: options.root, env, detached: true, stdio: ['pipe', 'pipe', 'pipe'] });
         child.once('error', () => { spawnFailed = true; });
@@ -366,7 +367,7 @@ async function run(options) {
   if (!/^[A-Za-z0-9._-]+$/.test(workerModel) || !/^[a-z]+$/.test(workerReasoningEffort)) {
     throw new Error('worker model and reasoning effort must be plain identifiers');
   }
-  const resultPath = path.join(options.outputDir, 'focused-workers.json');
+  const resultPath = path.join(options.outputDir, ENGINE_FILES.focusedWorkers);
   const patch = fs.readFileSync(path.join(options.outputDir, 'pr-diff.patch'), 'utf8');
   const protectedFiles = options.protectedFiles || [];
   const max = workerCount(options.max, patch, protectedFiles);
@@ -387,7 +388,7 @@ async function run(options) {
   // The rules worker reads production hunks and the rule pack; a PR without a
   // production change gives it nothing to check.
   const rulesPatch = options.rules ? productionPatch(patch, headerForFile, protectedFiles) : '';
-  const rulesPatchPath = path.join(options.outputDir, 'rules-worker.patch');
+  const rulesPatchPath = path.join(options.outputDir, ENGINE_FILES.rulesWorkerPatch);
   fs.rmSync(rulesPatchPath, { force: true });
   if (rulesPatch) fs.writeFileSync(rulesPatchPath, rulesPatch);
   else if (options.rules) process.stderr.write('rules worker: no production hunks; skipped\n');

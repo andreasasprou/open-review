@@ -301,6 +301,8 @@ TRUSTED_RUNNER_FILES=(
   "local-resume.cjs"
   "resume.cjs"
   "retain-local-run.sh"
+  "run-worktree.cjs"
+  "scratch-files.cjs"
   "output-schema.json"
   "focused-worker-schema.json"
   "focused-worker-prompt.txt"
@@ -488,6 +490,49 @@ CLEAN_CODEX_HOME=""
 ACTIVE_CODEX_HOME=""
 WORKER_HOME_ROOT=""
 WORKER_PID=""
+
+# The run's own worktree, removed when the run exits, however it exits, and kept, with a warning, whenever
+# anything is uncertain. run-worktree.cjs snapshots it right after creation and, at exit, must find it exactly as
+# created: the same folder, every entry (outside .codex-ci, the engine's working folder) down to its inode and
+# times, its index, and every file in Git's folder for it (HEAD, its reflog, ORIG_HEAD, refs). .codex-ci may hold
+# only files the engine writes (scratch-files.cjs). A checkout it can never prove unchanged is kept for good: one
+# with a Git filter, files Git didn't check out, a pre-existing .codex-ci, or whole-second file times. HEAD must
+# still be the reviewed head. Hooks are off while it is created and checked, and nothing in the check runs a
+# filter. .codex-ci is then moved to the run directory with the run's other files, and the removal is Git's
+# plain `git worktree remove`, which refuses a worktree with any change or untracked file, or a locked one.
+# What remains is a writer racing the removal itself: it assumes nothing else writes into a run's worktree as the
+# run exits. A prepared reproduction keeps its worktree for whoever asked for it. The exit trap calls this as
+# `|| true` with SIGPIPE ignored: a check or a warning that fails must not replace the run's exit status.
+WORKTREE_GIT_DIR=""
+create_own_run_worktree() {
+  local folder
+  git -c core.hooksPath=/dev/null -c core.fsmonitor=false -C "$ROOT" worktree add --detach "$WORKTREE" "$HEAD_SHA" \
+    >>"$SETUP_LOG" 2>&1 || return 1
+  folder="$(git -C "$WORKTREE" rev-parse --absolute-git-dir 2>/dev/null || true)"
+  # Recorded only once complete: without it, the worktree is kept.
+  if [ -n "$folder" ] &&
+    node "$ENGINE_DIR/run-worktree.cjs" snapshot "$WORKTREE" "$folder" >"$RUN_DIR/worktree-snapshot.json" 2>>"$SETUP_LOG"; then
+    WORKTREE_GIT_DIR="$folder"
+  fi
+}
+remove_own_run_worktree() {
+  if [ "$PREPARE_ONLY" = "true" ] || [ ! -d "$WORKTREE" ] || [ -z "$WORKTREE_GIT_DIR" ]; then return 0; fi
+  local git_plain=(git -c core.hooksPath=/dev/null -c core.fsmonitor=false)
+  if [ "$("${git_plain[@]}" -C "$WORKTREE" rev-parse HEAD 2>/dev/null)" != "$HEAD_SHA" ] ||
+    ! node "$ENGINE_DIR/run-worktree.cjs" verify "$WORKTREE" "$WORKTREE_GIT_DIR" "$RUN_DIR/worktree-snapshot.json" \
+      2>>"$SETUP_LOG"; then
+    echo "warning: kept worktree $WORKTREE: it isn't exactly as this run created it; see $SETUP_LOG" >&2
+    return 0
+  fi
+  if [ -e "$WORKTREE/.codex-ci" ] || [ -L "$WORKTREE/.codex-ci" ]; then
+    if [ -e "$RUN_DIR/codex-ci" ] || [ -L "$RUN_DIR/codex-ci" ] || ! mv -- "$WORKTREE/.codex-ci" "$RUN_DIR/codex-ci"; then
+      echo "warning: kept worktree $WORKTREE: could not move its .codex-ci into $RUN_DIR" >&2
+      return 0
+    fi
+  fi
+  "${git_plain[@]}" -C "$ROOT" worktree remove "$WORKTREE" >>"$SETUP_LOG" 2>&1 ||
+    echo "warning: kept worktree $WORKTREE: git could not remove it (its .codex-ci is in $RUN_DIR/codex-ci); see $SETUP_LOG" >&2
+}
 
 cleanup_auth_copy() {
   # Workers still running here were not joined (the parent failed or the run was
@@ -833,10 +878,11 @@ if [ "$SCOPE_MODE" = "incremental" ]; then
 fi
 
 echo "Creating detached worktree..."
-git worktree add --detach "$WORKTREE" "$HEAD_SHA" >>"$SETUP_LOG" 2>&1 || {
+create_own_run_worktree || {
   echo "error: failed to create worktree; see $SETUP_LOG" >&2
   exit 1
 }
+trap "trap '' PIPE; cleanup_auth_copy || true; remove_own_run_worktree || true" EXIT
 
 RULES_CHANGED="false"
 if ! git diff --quiet "$MERGE_BASE_SHA" "$HEAD_SHA" -- "$RULES_PATH"; then
@@ -930,7 +976,8 @@ echo "Session: ${RESUME_SESSION_ID:-fresh} ($REVIEW_SCOPE_REASON)" | tee -a "$RU
 (
   cd "$WORKTREE"
 
-  rm -rf -- .codex-ci
+  # Whatever is already here goes to the run directory, never deleted; the worktree is then kept (run-worktree.cjs).
+  if [ -e .codex-ci ] || [ -L .codex-ci ]; then mv -- .codex-ci "$RUN_DIR/codex-ci-before-run"; fi
   mkdir -m 700 .codex-ci
   test -d .codex-ci
   test ! -L .codex-ci
@@ -1210,7 +1257,7 @@ if [ "$STREAM_RAW" = "true" ]; then
         --ignore-rules \
         --strict-config \
         --model "$CODEX_MODEL" \
-        "${PROVIDER_ARGS[@]}" \
+        ${PROVIDER_ARGS[@]+"${PROVIDER_ARGS[@]}"} \
         "${SANDBOX_FLAGS[@]}" \
         -c 'allow_login_shell=false' \
         -c "web_search=\"$CODEX_WEB_SEARCH_MODE\"" \
@@ -1240,7 +1287,7 @@ else
         --ignore-rules \
         --strict-config \
         --model "$CODEX_MODEL" \
-        "${PROVIDER_ARGS[@]}" \
+        ${PROVIDER_ARGS[@]+"${PROVIDER_ARGS[@]}"} \
         "${SANDBOX_FLAGS[@]}" \
         -c 'allow_login_shell=false' \
         -c "web_search=\"$CODEX_WEB_SEARCH_MODE\"" \
@@ -1537,7 +1584,7 @@ NODE
   CODEX_HOME_SCOPE="clean"
   if [ "$USE_CLEAN_CODEX_HOME" != "true" ]; then CODEX_HOME_SCOPE="shared"; fi
   if "$ENGINE_DIR/retain-local-run.sh" "$ROOT" "$RUN_DIR" "$ACTIVE_CODEX_HOME" "$RUN_DIR/session-start.marker" "$CODEX_HOME_SCOPE"; then
-    echo "Local review retention complete: transcript=$CODEX_LOG.gz; rollouts=$RUN_DIR/sessions/; worktree deleted; runs older than 14 days pruned"
+    echo "Local review retention complete: transcript=$CODEX_LOG.gz; rollouts=$RUN_DIR/sessions/; worktree removed at exit unless it holds work; runs older than 14 days without a worktree pruned"
   else
     echo "warning: local review settlement succeeded, but retention failed for $RUN_DIR" >&2
   fi

@@ -7,6 +7,7 @@ const { execFileSync } = require("node:child_process");
 const { recordCaughtError, requireCaughtErrorDiagnosticRecorder } = require("./diagnostics-runtime.cjs");
 const path = require("node:path");
 const { spansForPath } = require("./location-spans.cjs");
+const { ENGINE_FILES } = require("./scratch-files.cjs");
 const { foldReview, isMergeBlocker: isLedgerMergeBlocker, isNit, outsideChangedFiles, riskBlocks } = require("./ledger/projection.cjs");
 const { postResults: publishLedger } = require("./ledger/publisher.cjs");
 
@@ -990,11 +991,11 @@ async function writeReviewDiscussionContext({ recorder,
 	});
 	fs.mkdirSync(outputDir, { recursive: true });
 	fs.writeFileSync(
-		path.join(outputDir, "review-discussion-context.json"),
+		path.join(outputDir, ENGINE_FILES.discussionContextJson),
 		JSON.stringify(context, null, 2),
 	);
 	fs.writeFileSync(
-		path.join(outputDir, "review-discussion-context.md"),
+		path.join(outputDir, ENGINE_FILES.discussionContextMarkdown),
 		renderReviewDiscussionMarkdown(context),
 	);
 	console.log(

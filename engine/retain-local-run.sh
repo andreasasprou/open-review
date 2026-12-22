@@ -62,22 +62,6 @@ if [ "$CODEX_HOME_SCOPE" != "clean" ] && [ "$CODEX_HOME_SCOPE" != "shared" ]; th
   exit 1
 fi
 
-remove_run_worktree() {
-  local run_dir="$1"
-  local worktree="$run_dir/worktree"
-
-  if [ ! -d "$worktree" ]; then
-    return 0
-  fi
-
-  if git -C "$REPO_ROOT" worktree remove --force "$worktree"; then
-    return 0
-  fi
-
-  echo "warning: git could not remove registered worktree $worktree; deleting the validated directory directly" >&2
-  rm -rf -- "$worktree"
-}
-
 CODEX_LOG="$RUN_DIR/codex-output.jsonl"
 if [ -f "$CODEX_LOG" ]; then
   gzip -f -- "$CODEX_LOG"
@@ -118,10 +102,18 @@ if [ -d "$CODEX_HOME_DIR/sessions" ]; then
   )
 fi
 
-remove_run_worktree "$RUN_DIR"
-
+# This run's worktree is removed when run-local.sh exits, and only if it holds nothing of its own.
+# A run directory that still holds a worktree kept it for that reason, so its run is left for a person:
+# its usual worktree path, or any `.git` entry anywhere under it (a kept worktree may have been moved within
+# the run directory). If that can't be read, the run is kept too.
+old_run_holds_worktree() {
+  local found
+  [ -e "$1/worktree" ] && return 0
+  found="$(find "$1" -name .git -print -quit 2>/dev/null)" || return 0
+  [ -n "$found" ]
+}
 while IFS= read -r -d '' OLD_RUN_DIR; do
-  remove_run_worktree "$OLD_RUN_DIR"
+  if old_run_holds_worktree "$OLD_RUN_DIR"; then continue; fi
   rm -rf -- "$OLD_RUN_DIR"
 done < <(
   find "$RUNS_ROOT" \
