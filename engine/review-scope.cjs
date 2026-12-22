@@ -9,8 +9,8 @@
 // - carry: the latest trusted settlement passed or blocked on the same base
 //   branch, and every file of the PR carries the same change as at the settled
 //   head: the same base and result blobs, or exactly the result Git's clean
-//   merge of the settled change with the new base gives; or the PR differs only
-//   in docs-only files.
+//   merge of the settled change with the new base gives, even when the base has
+//   taken that change over; or the PR differs only in docs-only files.
 // - incremental: the latest trusted settlement passed or blocked on the same
 //   base branch at an ancestor of this head; only the files whose change differs
 //   are reviewed, from the settled head, or from the current merge base when
@@ -86,32 +86,55 @@ function fileStates(git, from, to) {
 	return states;
 }
 
-const EDITED_FILE = /^:(100644|100755) \1 ([0-9a-f]{40,64}) ([0-9a-f]{40,64}) M$/u;
+const FILE_STATE = /^:([0-7]{6}) ([0-7]{6}) ([0-9a-f]{40,64}) ([0-9a-f]{40,64}) ([A-Z])$/u;
 
-// Whether the base branch changed a file the PR also edits, and the new result
-// is exactly Git's clean three-way merge of the reviewed edit with the new base.
-// Comparing whole results keeps an edit moved between identical regions a
-// different change. A conflict, a hand edit, a binary file, or a Git without
-// `merge-file --object-id` proves nothing, and the file is reviewed again.
-function cleanlyMerged(git, before, after) {
-	const [old, current] = [EDITED_FILE.exec(before ?? ""), EDITED_FILE.exec(after ?? "")];
-	if (old === null || current === null || old[1] !== current[1]) return false;
+function parseState(state) {
+	const [, baseMode, mode, base, result, status] = FILE_STATE.exec(state) ?? [];
+	return status === undefined ? null : { baseMode, mode, base, result, status };
+}
+
+// The state of a path the PR leaves equal to its base: the same file on both sides, or none.
+function unchangedState(git, tree, path) {
+	const [, mode, blob] = /^([0-7]{6}) blob ([0-9a-f]{40,64})\t/u.exec(git(["ls-tree", "-z", tree, "--", `:(literal)${path}`])) ?? [];
+	return blob === undefined ? null : { baseMode: mode, mode, base: blob, result: blob, status: "M" };
+}
+
+// Whether `current` is the reviewed change applied to a base that moved: Git's
+// clean three-way merge of the reviewed result with the new base, byte for byte,
+// or a change the base branch has taken over whole (`unchanged`, no longer in the
+// PR's patch). Comparing whole results keeps an edit moved between identical
+// regions a different change. A conflict, a hand edit, a binary file, or a Git
+// without `merge-file --object-id` proves nothing, and the file is reviewed again.
+function sameChange(git, old, current, { unchanged }) {
+	if (old === null) return false;
+	if (current === null) return unchanged && old.status === "D";
+	if (unchanged && old.result === current.result && old.mode === current.mode) return true;
+	const edited = [old, current].every((state) => state.status === "M" && state.mode === state.baseMode && /^100(?:644|755)$/u.test(state.mode));
+	if (!edited || old.mode !== current.mode) return false;
 	// merge-file defaults to myers; Git's own merges and rebases use histogram.
 	return ["histogram", "myers"].some((algorithm) => {
 		try {
-			return git(["merge-file", "--object-id", "--quiet", `--diff-algorithm=${algorithm}`, old[3], old[2], current[2]]).trim() === current[3];
+			return git(["merge-file", "--object-id", "--quiet", `--diff-algorithm=${algorithm}`, old.result, old.base, current.base]).trim() === current.result;
 		} catch {
 			return false;
 		}
 	});
 }
 
-/** Files whose change differs between two versions of a PR. */
+/**
+ * Files whose change differs between two versions of a PR. `empty` is true when
+ * none of them is in the PR's current patch: the PR only dropped changes.
+ */
 function patchDelta(git, { before, after }) {
 	const old = fileStates(git, before.mergeBase, before.head);
 	const current = fileStates(git, after.mergeBase, after.head);
-	return [...new Set([...old.keys(), ...current.keys()])]
-		.filter((path) => old.get(path) !== current.get(path) && !cleanlyMerged(git, old.get(path), current.get(path))).sort();
+	const files = [...new Set([...old.keys(), ...current.keys()])].filter((path) => {
+		if (old.get(path) === current.get(path)) return false;
+		if (!old.has(path)) return true;
+		const unchanged = !current.has(path);
+		return !sameChange(git, parseState(old.get(path)), unchanged ? unchangedState(git, after.head, path) : parseState(current.get(path)), { unchanged });
+	}).sort();
+	return { files, empty: files.every((path) => !current.has(path)) };
 }
 
 function escapeExpression(text) {
@@ -218,7 +241,7 @@ function classify({ git, baseRef, baseSha, headSha, docsPaths = [], latest = nul
 	if (latest.base === null) return full("passed_base_unrecorded");
 	if (latest.base.baseRef !== baseRef) return full("base_retargeted");
 	if (!commitExists(git, latest.head) || !commitExists(git, latest.base.mergeBase)) return full("passed_head_missing");
-	const delta = patchDelta(git, {
+	const { files: delta, empty } = patchDelta(git, {
 		before: { mergeBase: latest.base.mergeBase, head: latest.head },
 		after: { mergeBase, head: headSha },
 	});
@@ -232,6 +255,8 @@ function classify({ git, baseRef, baseSha, headSha, docsPaths = [], latest = nul
 	// When the base moved in between, a diff from the passed head would hide a
 	// base-branch change the PR dropped; review those files' whole PR patch.
 	const baseMoved = latest.base.mergeBase !== mergeBase;
+	// That patch has nothing to show when the PR only dropped reviewed changes.
+	if (baseMoved && empty) return full("reviewed_change_dropped");
 	const since = latest.gate === "BLOCK" ? "since_blocked_review" : "since_passed_review";
 	return { mode: "incremental", reason: baseMoved ? `${since}_base_moved` : since,
 		diffBase: baseMoved ? mergeBase : latest.head, ...scope };

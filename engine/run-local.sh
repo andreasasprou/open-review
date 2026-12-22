@@ -67,9 +67,9 @@ Options:
 Logs are written under .agent-data/codex-review-local/.
 
 Review scope: when the latest settlement on the PR passed or blocked on the
-same base branch, a published run carries that result if every PR file has the
-same base and result blobs (rerun, or a rebase or merge that left the PR's
-files alone) or only docs-only paths changed. Otherwise, if the settled head is
+same base branch, a published run carries that result if every PR file carries
+the same change (rerun, or a clean rebase or merge, even when the base branch
+edited the same files) or only docs-only paths changed. Otherwise, if the settled head is
 an ancestor of this head, it reviews only the files that changed: the parent
 alone, at OPEN_REVIEW_INCREMENTAL_REASONING (default high) within
 OPEN_REVIEW_INCREMENTAL_TIMEOUT (default 15m). After a block, both use that

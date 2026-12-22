@@ -1106,11 +1106,17 @@ only when the PR's own change differs, and then only that part.
   byte for byte Git's clean three-way merge of the settled result and the new
   base, from the settled base, with the same mode. This covers merges and
   rebases, after a PASS or a BLOCK. A BLOCK stays a BLOCK with its open findings.
+- A change the base branch has since taken over whole also stays reviewed: the
+  file leaves the PR's patch with the reviewed result.
 - A conflict resolution, a hand edit, a binary file or a mode change is
-  reviewed again, as before, on that file's whole PR patch.
+  reviewed again, as before, on that file's whole PR patch. When the PR only
+  dropped reviewed changes, that patch is empty and the review is full.
+- It needs Git 2.44 (`merge-file --object-id --diff-algorithm`). An older Git
+  reviews the file again.
 - Accepted risk: a base-branch change in the same file can break the PR
   without a textual conflict. A base change in another file already could.
-  The consumer's checks run on the combined code. `--rerun` asks for a full review.
+  The consumer's checks run on the combined code. `--full-review` asks for a
+  full review.
 - Scope: local runs. Hosted reviews are unchanged.
 
 ### review-scope

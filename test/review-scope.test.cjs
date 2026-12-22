@@ -10,6 +10,9 @@ const {
 	classify, docsOnly, latestTrustedSettlement, modelRounds, parseDocsPaths, parseSettlements,
 } = require("../engine/review-scope.cjs");
 
+// Without `merge-file --object-id --diff-algorithm` (Git 2.44) the scope reviews such a file again.
+const [gitMajor, gitMinor] = /(\d+)\.(\d+)/u.exec(execFileSync("git", ["version"], { encoding: "utf8" })).slice(1).map(Number);
+const cleanMergeProof = { skip: gitMajor < 2 || (gitMajor === 2 && gitMinor < 44) ? "needs Git 2.44" : false };
 const MARKER = "example-local-review:settlement";
 const DOCS = parseDocsPaths("docs/**, site/content/**");
 const URL = "https://example.test/pull/1#issuecomment-10";
@@ -122,7 +125,7 @@ test("a rerun, or a rebase or merge that left the PR's files alone, carries the 
 });
 
 // Decision review-once: only the PR's own change needs another review.
-test("when the base branch also changed a PR file, a clean merge or rebase carries the pass", (t) => {
+test("when the base branch also changed a PR file, a clean merge or rebase carries the pass", cleanMergeProof, (t) => {
 	const { run, commit, lines, base, scope } = repository(t);
 	const reviewed = commit({ "src/a.ts": lines("a").replace("a 3\n", "a 3 changed\n") });
 	run("checkout", "-q", "main");
@@ -139,7 +142,7 @@ test("when the base branch also changed a PR file, a clean merge or rebase carri
 		{ ...carried, ledger });
 });
 
-test("after a merge, only the files resolved or edited by hand are reviewed again", (t) => {
+test("after a merge, only the files resolved or edited by hand are reviewed again", cleanMergeProof, (t) => {
 	const { run, commit, lines, base, scope } = repository(t);
 	const reviewed = commit({ "src/a.ts": lines("a").replace("a 3\n", "a 3 changed\n"), "src/b.ts": lines("b").replace("b 3\n", "b 3 changed\n") });
 	run("checkout", "-q", "main");
@@ -153,8 +156,53 @@ test("after a merge, only the files resolved or edited by hand are reviewed agai
 	assert.deepEqual(scope({ baseSha: main, headSha: edited, latest: passed(reviewed, base) }), { ...incremental, files: ["src/a.ts", "src/b.ts"] });
 });
 
+// Review P1: main took over a PR file while also editing another; the scoped patch was empty and could not settle.
+test("a change the base branch took over whole stays reviewed", cleanMergeProof, (t) => {
+	const { run, commit, lines, base, scope } = repository(t);
+	const added = { "src/b.ts": lines("b").replace("b 3\n", "b 3 changed\n"), "src/new.ts": "new\n" };
+	const reviewed = commit({ "src/a.ts": lines("a").replace("a 3\n", "a 3 changed\n"), ...added });
+	run("checkout", "-q", "main");
+	const main = commit({ ...added, "src/a.ts": lines("a").replace("a 35\n", "a 35 on main\n") }, "main takes b.ts and new.ts");
+	run("checkout", "-q", "feature");
+	run("merge", "-q", "--no-edit", "main");
+	const merged = run("rev-parse", "HEAD");
+	for (const gate of ["PASS", "BLOCK"]) {
+		const result = scope({ baseSha: main, headSha: merged, latest: passed(reviewed, base, { gate }), ledger: "/runs/pr-1/local-settlement.json" });
+		assert.equal(result.reason, "same_patch");
+		assert.deepEqual(result.files, []);
+	}
+});
+
+test("after the base moved, a PR that only dropped a reviewed change gets a full review", (t) => {
+	const { run, commit, lines, base, scope } = repository(t);
+	const reviewed = commit({ "src/a.ts": lines("a").replace("a 3\n", "a 3 changed\n"), "src/b.ts": lines("b").replace("b 3\n", "b 3 changed\n") });
+	run("checkout", "-q", "main");
+	const main = commit({ "docs/guide.md": "moved\n" }, "main moves");
+	run("checkout", "-q", "feature");
+	run("merge", "-q", "--no-edit", "main");
+	const dropped = commit({ "src/b.ts": lines("b") }, "drop b.ts");
+	assert.deepEqual(scope({ baseSha: main, headSha: dropped, latest: passed(reviewed, base) }),
+		{ mode: "full", reason: "reviewed_change_dropped", files: [] });
+});
+
+test("without Git's clean-merge proof, a file both sides changed is reviewed again", (t) => {
+	const { run, git, commit, lines, base } = repository(t);
+	const reviewed = commit({ "src/a.ts": lines("a").replace("a 3\n", "a 3 changed\n") });
+	run("checkout", "-q", "main");
+	const main = commit({ "src/a.ts": lines("a").replace("a 35\n", "a 35 on main\n") }, "main moves");
+	run("checkout", "-q", "feature");
+	run("merge", "-q", "--no-edit", "main");
+	const olderGit = (args) => {
+		if (args[0] === "merge-file") throw new Error("unknown option `object-id'");
+		return git(args);
+	};
+	const result = classify({ git: olderGit, baseRef: "main", baseSha: main, headSha: run("rev-parse", "HEAD"), latest: passed(reviewed, base) });
+	assert.equal(result.mode, "incremental");
+	assert.deepEqual(result.files, ["src/a.ts"]);
+});
+
 // An edit in one of two identical regions, moved to the other while the base also changed the file.
-test("after the base changed the file, an edit moved between identical regions is reviewed again", (t) => {
+test("after the base changed the file, an edit moved between identical regions is reviewed again", cleanMergeProof, (t) => {
 	const { run, commit, scope } = repository(t);
 	const region = (edit) => `p\np\np\nblock\nsame line\n${edit}end\nq\nq\nq\n`;
 	const file = (first, second, tail = "tail") => `${region(first)}${Array.from({ length: 8 }, (_, index) => `separator ${index}\n`).join("")}${region(second)}${Array.from({ length: 8 }, () => "gap\n").join("")}${tail}\n`;
