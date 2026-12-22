@@ -75,18 +75,18 @@ function indexDigest(root) {
   return crypto.createHash('sha256').update(git(root, ['ls-files', '--stage', '-z'])).digest('hex');
 }
 
-// One reflog entry: old and new object, identity, time, zone, then a tab and the message if there is one.
-const REFLOG_ENTRY = /^([0-9a-f]+) ([0-9a-f]+) ([^\t\n]*) (\d+) ([+-]\d{4})(?:\t(.*))?$/;
+// HEAD's one creation entry as `git worktree add` writes it: no old object, the new one, identity, time and zone,
+// then the end of the line, with no tab and no message.
+const CREATION_ENTRY = /^(?:0{40}|0{64}) [0-9a-f]{40}(?:[0-9a-f]{24})? [^\t\n]* \d+ [+-]\d{4}\t?\n$/;
 
-// Git rewrites every worktree's reflogs when it expires entries (`git gc`, `git maintenance`, which a fetch in any
-// checkout of the repository can start). The rewrite adds a tab before an empty message, which `git worktree add`
-// leaves out, so the same entries are compared, not their bytes. An extra, missing or changed entry still differs,
-// and a line that isn't an entry keeps its bytes.
-function reflogEntries(bytes) {
-  return bytes.toString('latin1').split('\n').filter((line) => line !== '').map((line) => {
-    const entry = REFLOG_ENTRY.exec(line);
-    return entry === null ? `line:${line}` : `entry:${[...entry.slice(1, 6), entry[6] ?? ''].join('\0')}`;
-  }).join('\n');
+// Git's reflog expiry (`git gc`, `git maintenance`, which a fetch in any checkout of the repository can start)
+// writes every worktree's reflogs back, and writes a tab before that entry's empty message. That one tab, on that
+// one entry, is let go; every other byte of every file still has to match. Expiry can also drop the entries of a
+// HEAD that moved and came back, so HEAD's own file is held to its inode and times: any update rewrites it, and
+// expiry never does.
+function creationEntry(bytes) {
+  const text = bytes.toString('latin1');
+  return CREATION_ENTRY.test(text) && text.endsWith('\t\n') ? Buffer.from(`${text.slice(0, -2)}\n`, 'latin1') : bytes;
 }
 
 function gitFolderDigest(folder) {
@@ -98,7 +98,8 @@ function gitFolderDigest(folder) {
     if (!stat.isFile()) hash.update(`type:${stat.mode}`);
     else {
       const bytes = fs.readFileSync(Buffer.concat([Buffer.from(`${folder}/`), name]));
-      hash.update(text.startsWith('logs/') ? reflogEntries(bytes) : bytes);
+      hash.update(text === 'logs/HEAD' ? creationEntry(bytes) : bytes);
+      if (text === 'HEAD') hash.update(`\0${stat.ino}:${stat.mtimeNs}:${stat.ctimeNs}`);
     }
     hash.update('\n');
   }
