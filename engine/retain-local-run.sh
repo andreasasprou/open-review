@@ -103,9 +103,17 @@ if [ -d "$CODEX_HOME_DIR/sessions" ]; then
 fi
 
 # This run's worktree is removed when run-local.sh exits, and only if it holds nothing of its own.
-# A run directory that still has a worktree kept it for that reason, so its run is left for a person.
+# A run directory that still holds a worktree kept it for that reason, so its run is left for a person:
+# its usual worktree path, or any `.git` entry anywhere under it (a kept worktree may have been moved within
+# the run directory). If that can't be read, the run is kept too.
+old_run_holds_worktree() {
+  local found
+  [ -e "$1/worktree" ] && return 0
+  found="$(find "$1" -name .git -print -quit 2>/dev/null)" || return 0
+  [ -n "$found" ]
+}
 while IFS= read -r -d '' OLD_RUN_DIR; do
-  if [ -e "$OLD_RUN_DIR/worktree" ]; then continue; fi
+  if old_run_holds_worktree "$OLD_RUN_DIR"; then continue; fi
   rm -rf -- "$OLD_RUN_DIR"
 done < <(
   find "$RUNS_ROOT" \

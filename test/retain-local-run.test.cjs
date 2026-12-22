@@ -88,24 +88,27 @@ test("retention prunes old runs but leaves any run that still holds a worktree",
 	const marker = path.join(runDir, "session-start.marker");
 	fs.writeFileSync(marker, "");
 	const old = Date.now() / 1000 - 15 * 24 * 3600;
-	const oldRun = (name, withWorktree) => {
+	const oldRun = (name, worktree) => {
 		const dir = path.join(runs, name);
 		fs.mkdirSync(dir);
 		fs.writeFileSync(path.join(dir, "summary.txt"), "old\n");
-		// A run kept its worktree because the worktree held something of its own.
-		if (withWorktree) {
-			fs.mkdirSync(path.join(dir, "worktree"));
-			fs.writeFileSync(path.join(dir, "worktree", "work.txt"), "work\n");
+		// A run kept its worktree because the worktree held something of its own; it may have been moved.
+		if (worktree) {
+			fs.mkdirSync(path.join(dir, worktree), { recursive: true });
+			fs.writeFileSync(path.join(dir, worktree, ".git"), "gitdir: elsewhere\n");
+			fs.writeFileSync(path.join(dir, worktree, "work.txt"), "work\n");
 		}
 		fs.utimesSync(dir, old, old);
 		return dir;
 	};
-	const pruned = oldRun("pr-2-old", false);
-	const kept = oldRun("pr-3-old", true);
+	const pruned = oldRun("pr-2-old", null);
+	const kept = oldRun("pr-3-old", "worktree");
+	const moved = oldRun("pr-4-old", "kept/copy");
 
 	execFileSync("bash", [script, root, runDir, codexHome, marker, "clean"]);
 	assert.equal(fs.existsSync(pruned), false);
 	assert.equal(fs.readFileSync(path.join(kept, "worktree", "work.txt"), "utf8"), "work\n");
+	assert.equal(fs.readFileSync(path.join(moved, "kept", "copy", "work.txt"), "utf8"), "work\n");
 	// This run's worktree is removed by run-local.sh at exit, never here.
 	assert.equal(fs.existsSync(path.join(runDir, "worktree")), true);
 });
