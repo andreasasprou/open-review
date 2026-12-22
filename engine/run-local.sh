@@ -489,6 +489,24 @@ ACTIVE_CODEX_HOME=""
 WORKER_HOME_ROOT=""
 WORKER_PID=""
 
+# The run's own worktree: it sits under this run's unique run directory, so no other run made it. Removed
+# when the run exits, however it exits, unless it holds anything the run didn't write itself: a HEAD moved
+# off the reviewed head, or any change, untracked or ignored file outside the engine's own .codex-ci (a plain
+# `git worktree remove` would delete ignored files). Never forced. A prepared reproduction keeps it for
+# whoever asked for it.
+remove_own_run_worktree() {
+  if [ "$PREPARE_ONLY" = "true" ] || [ ! -d "$WORKTREE" ]; then return 0; fi
+  if [ "$(git -C "$WORKTREE" rev-parse HEAD 2>/dev/null)" != "$HEAD_SHA" ] ||
+    [ -n "$(git -C "$WORKTREE" status --porcelain --untracked-files=all --ignored=matching \
+      -- . ':(exclude).codex-ci' 2>/dev/null || echo unreadable)" ]; then
+    echo "warning: kept worktree $WORKTREE: it holds changes, commits or files the run didn't write" >&2
+    return 0
+  fi
+  rm -rf -- "$WORKTREE/.codex-ci" || true
+  git -C "$ROOT" worktree remove "$WORKTREE" >>"$SETUP_LOG" 2>&1 ||
+    echo "warning: kept worktree $WORKTREE: git could not remove it; see $SETUP_LOG" >&2
+}
+
 cleanup_auth_copy() {
   # Workers still running here were not joined (the parent failed or the run was
   # interrupted). The driver aborts its worker process groups on SIGTERM.
@@ -837,6 +855,7 @@ git worktree add --detach "$WORKTREE" "$HEAD_SHA" >>"$SETUP_LOG" 2>&1 || {
   echo "error: failed to create worktree; see $SETUP_LOG" >&2
   exit 1
 }
+trap 'cleanup_auth_copy; remove_own_run_worktree' EXIT
 
 RULES_CHANGED="false"
 if ! git diff --quiet "$MERGE_BASE_SHA" "$HEAD_SHA" -- "$RULES_PATH"; then
@@ -1537,7 +1556,7 @@ NODE
   CODEX_HOME_SCOPE="clean"
   if [ "$USE_CLEAN_CODEX_HOME" != "true" ]; then CODEX_HOME_SCOPE="shared"; fi
   if "$ENGINE_DIR/retain-local-run.sh" "$ROOT" "$RUN_DIR" "$ACTIVE_CODEX_HOME" "$RUN_DIR/session-start.marker" "$CODEX_HOME_SCOPE"; then
-    echo "Local review retention complete: transcript=$CODEX_LOG.gz; rollouts=$RUN_DIR/sessions/; worktree deleted; runs older than 14 days pruned"
+    echo "Local review retention complete: transcript=$CODEX_LOG.gz; rollouts=$RUN_DIR/sessions/; worktree removed at exit unless it holds work; runs older than 14 days without a worktree pruned"
   else
     echo "warning: local review settlement succeeded, but retention failed for $RUN_DIR" >&2
   fi

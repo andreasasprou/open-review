@@ -75,3 +75,37 @@ test("shared-home retention excludes a newer unrelated session by session cwd", 
 	assert.equal(fs.existsSync(archive("old")), false);
 	assert.equal(fs.existsSync(archive("unrelated")), false);
 });
+
+test("retention prunes old runs but leaves any run that still holds a worktree", (t) => {
+	const root = fs.mkdtempSync(path.join(os.tmpdir(), "open-review-prune-"));
+	t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+	execFileSync("git", ["init", "--quiet", root]);
+	const runs = path.join(root, ".agent-data", "codex-review-local");
+	const runDir = path.join(runs, "pr-1-current");
+	const codexHome = path.join(root, "codex-home");
+	fs.mkdirSync(path.join(runDir, "worktree"), { recursive: true });
+	fs.mkdirSync(codexHome);
+	const marker = path.join(runDir, "session-start.marker");
+	fs.writeFileSync(marker, "");
+	const old = Date.now() / 1000 - 15 * 24 * 3600;
+	const oldRun = (name, withWorktree) => {
+		const dir = path.join(runs, name);
+		fs.mkdirSync(dir);
+		fs.writeFileSync(path.join(dir, "summary.txt"), "old\n");
+		// A run kept its worktree because the worktree held something of its own.
+		if (withWorktree) {
+			fs.mkdirSync(path.join(dir, "worktree"));
+			fs.writeFileSync(path.join(dir, "worktree", "work.txt"), "work\n");
+		}
+		fs.utimesSync(dir, old, old);
+		return dir;
+	};
+	const pruned = oldRun("pr-2-old", false);
+	const kept = oldRun("pr-3-old", true);
+
+	execFileSync("bash", [script, root, runDir, codexHome, marker, "clean"]);
+	assert.equal(fs.existsSync(pruned), false);
+	assert.equal(fs.readFileSync(path.join(kept, "worktree", "work.txt"), "utf8"), "work\n");
+	// This run's worktree is removed by run-local.sh at exit, never here.
+	assert.equal(fs.existsSync(path.join(runDir, "worktree")), true);
+});

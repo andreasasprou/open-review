@@ -602,6 +602,78 @@ exit 1
   });
 }
 
+// A run that ends before settling (here: no Codex credential, found after the worktree exists)
+// must not leave its worktree behind, unless the worktree holds a file the run didn't write.
+for (const [name, dirty] of [
+  ['removed when clean', null],
+  ['kept with an untracked file', 'notes.txt'],
+  ['kept with an ignored file', 'local.env'],
+]) {
+  test(`local run worktree after a failed run: ${name}`, (t) => {
+    const f = fixture(t, true, true);
+    const engineRepo = mkdtempSync(join(tmpdir(), 'open-review-engine-'));
+    t.after(() => rmSync(engineRepo, { recursive: true, force: true }));
+    cpSync(resolve(__dirname, '../engine'), join(engineRepo, 'engine'), { recursive: true });
+    git(engineRepo, 'init', '-q', '-b', 'main');
+    git(engineRepo, 'config', 'user.name', 'Test');
+    git(engineRepo, 'config', 'user.email', 'test@example.test');
+    git(engineRepo, 'add', '.');
+    git(engineRepo, 'commit', '-qm', 'engine');
+    git(engineRepo, 'remote', 'add', 'origin', engineRepo);
+
+    const bin = join(f.root, 'bin');
+    mkdirSync(bin);
+    writeFileSync(join(f.root, 'pr.json'), JSON.stringify({
+      number: 7, title: 'Test', body: 'description', baseRefName: 'main', headRefName: 'feature',
+      baseRefOid: f.base, headRefOid: f.trusted, headRepository: { nameWithOwner: 'owner/repo' },
+      url: 'https://example.test/pr/7',
+    }));
+    writeFileSync(join(bin, 'gh'), `#!/bin/sh
+if [ "$1 $2" = "pr view" ]; then cat '${join(f.root, 'pr.json')}'; exit 0; fi
+if [ "$1 $2" = "repo view" ]; then
+  case "$*" in *defaultBranchRef*) echo main;; *) echo owner/repo;; esac
+  exit 0
+fi
+if [ "$1" = api ]; then
+  case "$2" in repos/owner/repo/git/ref/*) echo '${f.trusted}';; *) echo '[]';; esac
+  exit 0
+fi
+exit 1
+`, { mode: 0o755 });
+    writeFileSync(join(bin, 'codex'), '#!/bin/sh\necho "codex-cli 9.9.9"\n', { mode: 0o755 });
+    if (dirty) {
+      // A file the run didn't write, left in the review worktree. Ignored files count too:
+      // a plain `git worktree remove` deletes them.
+      mkdirSync(join(f.root, '.git/info'), { recursive: true });
+      writeFileSync(join(f.root, '.git/info/exclude'), '*.env\n');
+      writeFileSync(join(f.root, '.git/hooks/post-checkout'),
+        `#!/bin/sh\ncase "$PWD" in */worktree) echo work > ${dirty};; esac\n`, { mode: 0o755 });
+    }
+    const codexHome = join(f.root, 'codex-home');
+    mkdirSync(codexHome);
+    const result = spawnSync('bash', [join(engineRepo, 'engine/run-local.sh'), '--pr', '7',
+      '--rules', '.open-review/rules.md', '--allow-modified-runner'], {
+      cwd: f.root,
+      env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, CODEX_HOME: codexHome, CODEX_CLI_VERSION: '9.9.9' },
+      encoding: 'utf8',
+    });
+    assert.equal(result.status, 1, `${result.stdout}\n${result.stderr}`);
+    assert.match(result.stderr, /auth\.json not found/);
+    const runDir = result.stdout.match(/Run dir: (.+)/)?.[1];
+    assert.ok(runDir, result.stdout);
+    const worktree = join(runDir, 'worktree');
+    const registered = git(f.root, 'worktree', 'list', '--porcelain').includes(`worktree ${worktree}\n`);
+    if (dirty) {
+      assert.ok(existsSync(join(worktree, dirty)), result.stderr);
+      assert.ok(registered);
+      assert.match(result.stderr, /kept worktree/);
+    } else {
+      assert.ok(!existsSync(worktree), result.stderr);
+      assert.ok(!registered);
+    }
+  });
+}
+
 test('focused workers start before the parent, run beside it and are joined before posting', (t) => {
   const root = mkdtempSync(join(tmpdir(), 'open-review-action-fw-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
