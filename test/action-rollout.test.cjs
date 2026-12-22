@@ -646,6 +646,18 @@ for (const { name, work = ':', setup = null, credential = true, prepare = false,
   { name: 'kept after checking out a new commit and back, which only the reflog names',
     work: 'made="$(git -c user.name=t -c user.email=t@t commit-tree -p HEAD -m x "HEAD^{tree}")" && ' +
       'git checkout -q --detach "$made" && git checkout -q --detach "$REVIEWED"', kept: '.git' },
+  { name: 'removed after a gc in another checkout rewrote its reflog in another form',
+    work: 'cd "$(git rev-parse --path-format=absolute --git-common-dir)/.." && git gc -q && ' +
+      'grep -q "$(printf "\\t")" "$(git rev-parse --path-format=absolute --git-common-dir)/worktrees/worktree/logs/HEAD"',
+    moved: 'review-prompt.md' },
+  { name: 'kept after checking out a new commit and back, once reflog expiry dropped those entries',
+    work: 'made="$(git -c user.name=t -c user.email=t@t commit-tree -p HEAD -m x "HEAD^{tree}")" && ' +
+      'git checkout -q --detach "$made" && git checkout -q --detach "$REVIEWED" && ' +
+      '(cd "$(git rev-parse --path-format=absolute --git-common-dir)/.." && git reflog expire --expire-unreachable=now --all) && ' +
+      '[ "$(git reflog --format=%H HEAD | wc -l)" -eq 1 ]', kept: '.git' },
+  { name: 'kept when its reflog lost its last newline',
+    work: 'truncate -s -1 "$(git rev-parse --absolute-git-dir)/logs/HEAD"', kept: '.git' },
+  { name: 'kept when its reflog gained a blank line', work: 'echo >> "$(git rev-parse --absolute-git-dir)/logs/HEAD"', kept: '.git' },
   { name: 'kept when checking out also wrote a file', setup: 'checkout side effect', kept: 'extra.txt' },
   { name: 'kept when checking out also wrote .codex-ci, which setup moves aside', setup: 'checkout scratch',
     kept: 'source.txt', before: 'notes.txt' },

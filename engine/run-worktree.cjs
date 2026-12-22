@@ -75,12 +75,32 @@ function indexDigest(root) {
   return crypto.createHash('sha256').update(git(root, ['ls-files', '--stage', '-z'])).digest('hex');
 }
 
+// HEAD's one creation entry as `git worktree add` writes it: no old object, the new one, identity, time and zone,
+// then the end of the line, with no tab and no message.
+const CREATION_ENTRY = /^(?:0{40}|0{64}) [0-9a-f]{40}(?:[0-9a-f]{24})? [^\t\n]* \d+ [+-]\d{4}\t?\n$/;
+
+// Git's reflog expiry (`git gc`, `git maintenance`, which a fetch in any checkout of the repository can start)
+// writes every worktree's reflogs back, and writes a tab before that entry's empty message. That one tab, on that
+// one entry, is let go; every other byte of every file still has to match. Expiry can also drop the entries of a
+// HEAD that moved and came back, so HEAD's own file is held to its inode and times: any update rewrites it, and
+// expiry never does.
+function creationEntry(bytes) {
+  const text = bytes.toString('latin1');
+  return CREATION_ENTRY.test(text) && text.endsWith('\t\n') ? Buffer.from(`${text.slice(0, -2)}\n`, 'latin1') : bytes;
+}
+
 function gitFolderDigest(folder) {
   const hash = crypto.createHash('sha256');
   for (const [name, stat] of entries(folder)) {
-    if (name.toString('latin1') === 'index') continue;
+    const text = name.toString('latin1');
+    if (text === 'index') continue;
     hash.update(name).update('\0');
-    hash.update(stat.isFile() ? fs.readFileSync(Buffer.concat([Buffer.from(`${folder}/`), name])) : `type:${stat.mode}`);
+    if (!stat.isFile()) hash.update(`type:${stat.mode}`);
+    else {
+      const bytes = fs.readFileSync(Buffer.concat([Buffer.from(`${folder}/`), name]));
+      hash.update(text === 'logs/HEAD' ? creationEntry(bytes) : bytes);
+      if (text === 'HEAD') hash.update(`\0${stat.ino}:${stat.mtimeNs}:${stat.ctimeNs}`);
+    }
     hash.update('\n');
   }
   return hash.digest('hex');
