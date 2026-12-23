@@ -61,9 +61,12 @@ with packet bytes, a manifest dict and rule bytes. The callback receives
 context are read-only. Context holds the profile and receipt for the harness.
 Expose only the prompt and in-memory file reads to the reviewer.
 
-The caller must isolate each trial and enforce the profile and model catalog.
-Do not expose the host, environment, tools, network, helpers or earlier runs.
-The adapter cannot sandbox a Python callback. It includes no model client.
+The callback runs in the caller's process with the same file, environment
+and network access. Read-only maps do not confine it. A separately isolated
+harness must supply the reviewer, isolate each trial and enforce the profile
+and model catalog. Keep the host, credentials, network, tools, helpers and
+earlier runs out of the reviewer's reach. The adapter includes no model client.
+
 Return a dict containing exactly `receipt`, `double` (boolean) and `raw`
 (the native output object). Keep trial IDs, timing and digests privately
 alongside the response. Only pass `raw` to the native output parser.

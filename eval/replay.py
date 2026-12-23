@@ -82,7 +82,7 @@ def checked_packet(data, approval, rules):
     scope = "\n\n## Review Scope (This Run)\n"
     require(prompt.count(marker) == prompt.count(scope) == 1)
     body, separator, tail = prompt.split(marker)[1].partition(scope)
-    require(separator and body.strip() and body.strip() != "(withheld for recall evaluation)")
+    require(separator and body.strip() not in {"", "(no description)", "(withheld for recall evaluation)"})
     require(len(body.encode()) <= 4000 and digest(body.encode()) == approval["description_sha256"])
     require(tail.startswith("\n- **Mode**: full\n"))
     require(re.findall(r"^- \*\*Head SHA\*\*: (.+)$", tail, re.M) == [approval["head"]])

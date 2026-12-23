@@ -71,6 +71,18 @@ class ReplayTest(unittest.TestCase):
                 "PR_TITLE": "Example", "HEAD_SHA": cls.head, "REVIEW_MODE": "full",
             })
 
+    def test_rendered_placeholders_never_reach_reviewer_even_with_matching_hashes(self):
+        for marker in ("(no description)", "(withheld for recall evaluation)"):
+            for body in (marker, marker + "\n", "  " + marker + "\t"):
+                with self.subTest(body=body):
+                    prompt = self.render(body)
+                    self.assertIn("- **PR description**:\n" + body + "\n\n## Review Scope", prompt)
+                    data = encode({"prompt": prompt, "files": self.files})
+                    approval = {**self.approval, "receipt": replay.digest(data),
+                                "description_sha256": replay.digest(body.encode())}
+                    with self.assertRaises(ValueError):
+                        replay.replay(data, approval, RULES, lambda *_: self.fail("dispatched"))
+
     def test_rendered_body_must_still_match_the_full_original(self):
         for body in ["a" * 3999 + "é", "See ${HEAD_SHA} for evidence."]:
             prompt = self.render(body)
