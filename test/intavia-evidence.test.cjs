@@ -725,6 +725,12 @@ function fakeGithub({
             check_runs: hostedCheckRuns,
           },
         }),
+        listForSuite: async ({ check_suite_id: suiteId }) => {
+          const suiteChecks = hostedCheckRuns.filter(
+            (check) => Number(check.check_suite?.id) === suiteId,
+          );
+          return { data: { total_count: suiteChecks.length, check_runs: suiteChecks } };
+        },
       },
       actions: {
         getWorkflowRunAttempt: async ({
@@ -2596,6 +2602,32 @@ test("shared action authenticates direct events against their actual trusted che
     run.head_branch = "feature";
     await assert.rejects(correctionCollect(github), /does not match its hosted/);
   }
+});
+
+test("a direct-event review stays authentic when its commit has more checks than the ceiling", async () => {
+  const target = correctionTarget();
+  const base = v4ProjectionForTarget({ target });
+  const projection = buildProjection({ candidate: buildMechanicalCandidate({ priorProjection: null,
+    target, reason: "No changes" }), target, checkIdentity: { ...base.check_identity, head_sha: SHA_D },
+    summaryCommentId: 90 });
+  const github = fakeGithub({ hostedProvenance: true, issueComments: [correctionComment(100, projection)] });
+  const run = (await github.rest.actions.getWorkflowRunAttempt({ run_id: 12345, attempt_number: 1 })).data;
+  Object.assign(run, { event: "workflow_dispatch", head_sha: SHA_D, head_branch: "main", pull_requests: [] });
+  const own = (await github.rest.checks.listForRef()).data.check_runs;
+  for (const check of own) check.head_sha = SHA_D;
+  for (const job of (await github.rest.actions.listJobsForWorkflowRunAttempt({ run_id: 12345 })).data.jobs) job.head_sha = SHA_D;
+  const originalLog = github.loadWorkflowRunLog;
+  github.loadWorkflowRunLog = async (args) => `${await originalLog(args)}\nOPEN_REVIEW_TARGET: example-org/sample-app#42 ${SHA_C} main`;
+  const others = Array.from({ length: 1_028 }, (_, index) => ({ id: 900_000 + index, head_sha: SHA_D,
+    check_suite: { id: 800_000 + index }, app: { slug: "github-actions" }, name: "Other", status: "completed",
+    completed_at: "2026-09-26T12:00:00Z", conclusion: "success" }));
+  github.rest.checks.listForRef = async ({ ref, page = 1, per_page: size = 100 }) => {
+    const all = ref === SHA_D ? [...others, ...own] : [];
+    return { data: { total_count: all.length, check_runs: all.slice((page - 1) * size, page * size) } };
+  };
+  assert.equal((await correctionCollect(github)).priorProjection.check_identity.head_sha, SHA_D);
+  own[0].check_suite = { id: 800_000 };
+  await assert.rejects(correctionCollect(github), /does not match its hosted/);
 });
 
 test("check identity retries one wrong jobs answer within the evidence retry budget", async () => {

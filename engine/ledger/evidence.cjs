@@ -930,10 +930,12 @@ async function verifyProjectionProvenance({
   let jobs;
   let workflowRunLog;
   try {
+    // Every check used below must belong to the job's own suite. A direct event runs on the default branch, whose
+    // head collects checks from every other run, so listing by commit can pass the ceiling with nothing wrong.
     checks = await collectRestPages({
-      method: github.rest.checks.listForRef.bind(github.rest.checks),
+      method: github.rest.checks.listForSuite.bind(github.rest.checks),
       surface: "check runs",
-      params: { owner, repo, ref: identity.head_sha, filter: "all" },
+      params: { owner, repo, check_suite_id: identity.check_suite_id, filter: "all" },
       ceiling,
       sleep,
       extractItems: (data) => data?.check_runs,
