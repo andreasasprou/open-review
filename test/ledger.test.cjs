@@ -1047,6 +1047,12 @@ test("the publisher's changed paths run from the prior projection's head, or the
 	assert.equal(scoped("a.ts:3"), 1);
 	assert.equal(scoped("Location unavailable; inspect review evidence."), 0);
 	assert.deepEqual(at("f".repeat(40)).changedPaths, ["a.ts", "b.ts"]);
+	// A merge that restored the prior head's a.ts over a base-branch fix: the scope names it, the heads' diff doesn't.
+	const restored = changedSinceProjection({ cwd, target: { head_sha: head, merge_base_sha: mergeBase },
+		priorProjection: { review_target: { head_sha: reviewed } }, scopeFiles: ["a.ts", "b.ts"] });
+	assert.deepEqual(restored.changedPaths, ["b.ts", "a.ts"]);
+	assert.equal(outsideChangedFiles({ new_findings: [{ stable_id: "OR-9", where: "a.ts:3" }], open_findings: [] },
+		restored.changedPaths, restored.knownPaths).outside.length, 0);
 });
 
 test("a later design decision revokes a deferred P1 even without an evaluation", () => {

@@ -127,6 +127,8 @@ function sameChange(git, old, current, { unchanged }) {
 /**
  * Files whose change differs between two versions of a PR. `empty` is true when
  * none of them is in the PR's current patch: the PR only dropped changes.
+ * `undecodable` is true when a path of either version is not UTF-8: it cannot be
+ * named in a scope, and two such paths can look the same.
  */
 function patchDelta(git, { before, after }) {
 	const old = fileStates(git, before.mergeBase, before.head);
@@ -137,7 +139,8 @@ function patchDelta(git, { before, after }) {
 		const unchanged = !current.has(path);
 		return !sameChange(git, parseState(old.get(path)), unchanged ? unchangedState(git, after.head, path) : parseState(current.get(path)), { unchanged });
 	}).sort();
-	return { files, empty: files.every((path) => !current.has(path)) };
+	return { files, empty: files.every((path) => !current.has(path)),
+		undecodable: [...old.keys(), ...current.keys()].some((path) => path.includes("\uFFFD")) };
 }
 
 function escapeExpression(text) {
@@ -244,10 +247,11 @@ function classify({ git, baseRef, baseSha, headSha, docsPaths = [], latest = nul
 	if (latest.base === null) return full("passed_base_unrecorded");
 	if (latest.base.baseRef !== baseRef) return full("base_retargeted");
 	if (!commitExists(git, latest.head) || !commitExists(git, latest.base.mergeBase)) return full("passed_head_missing");
-	const { files: delta, empty } = patchDelta(git, {
+	const { files: delta, empty, undecodable } = patchDelta(git, {
 		before: { mergeBase: latest.base.mergeBase, head: latest.head },
 		after: { mergeBase, head: headSha },
 	});
+	if (undecodable) return full("path_unrepresentable");
 	const scope = { from: latest.head, settlement: latest.url, files: delta, ...(latest.gate === "BLOCK" ? { ledger } : {}) };
 	if (delta.length === 0) return { mode: "carry", reason: latest.head === headSha ? "same_head" : "same_patch", ...scope };
 	if (docsOnlyUnprotected(delta)) return { mode: "carry", reason: "docs_only_change", ...scope };

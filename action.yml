@@ -574,8 +574,10 @@ runs:
                 # so compare the PR's own change with the one the authenticated
                 # projection settled (decision review-once-hosted).
                 REASON="merge_base_moved"
-                SETTLED_BASE="$(jq -r --arg head "$SINCE" --arg ref "${BASE_REF:-}" '.priorProjection.review_target |
-                  select(.head_sha == $head and .base_ref == $ref) | .merge_base_sha // empty' .codex-ci/ledger-evidence.json)"
+                SETTLED_BASE=""
+                # An explicit --since keeps its scope.
+                if [ -z "$SINCE_SHA" ]; then SETTLED_BASE="$(jq -r --arg head "$SINCE" --arg ref "${BASE_REF:-}" '.priorProjection.review_target |
+                  select(.head_sha == $head and .base_ref == $ref) | .merge_base_sha // empty' .codex-ci/ledger-evidence.json)"; fi
                 if [ -n "$SETTLED_BASE" ] && ! git cat-file -e "${SETTLED_BASE}^{commit}" 2>/dev/null; then
                   auth_header="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 -w0)"
                   git -c "http.extraheader=$auth_header" fetch --quiet --no-tags --depth=1 origin "$SETTLED_BASE" ||
@@ -1828,12 +1830,14 @@ runs:
               runnerName: process.env.RUNNER_NAME, callerJob: process.env.GITHUB_JOB,
               prNumber, baseRef: process.env.BASE_REF,
             });
+            const scopeFiles = path.join(reviewTmp, 'scope-files.txt');
             const result = await postResults({ recorder,
               github, owner, repo, prNumber, checkId,
               eventName: context.eventName,
               headSha: process.env.HEAD_SHA,
               ledgerTarget, checkIdentity, revalidateLedgerAuthority: revalidateAuthority,
-              ledgerPaths: changedSinceProjection({ priorProjection: ledgerEvidence.priorProjection, target: ledgerTarget }),
+              ledgerPaths: changedSinceProjection({ priorProjection: ledgerEvidence.priorProjection, target: ledgerTarget,
+                scopeFiles: fs.existsSync(scopeFiles) ? fs.readFileSync(scopeFiles, 'utf8').split('\n').filter(Boolean) : [] }),
               previousState,
               outputDir: '.codex-ci',
               metadata: {

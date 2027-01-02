@@ -379,7 +379,7 @@ test('after a merge from the base branch, only the files whose own change differ
   const merged = git(f.root, 'rev-parse', 'HEAD');
   const edited = write({ '[id].txt': 'two\n' });
   mkdirSync(join(f.root, '.codex-ci'));
-  const run = (head, reviewTarget) => {
+  const run = (head, reviewTarget, sinceSha = '') => {
     writeFileSync(f.output, '');
     rmSync(join(runnerTemp, 'open-review/scope-files.txt'), { force: true });
     writeFileSync(join(f.root, '.codex-ci/ledger-evidence.json'), JSON.stringify({
@@ -388,7 +388,7 @@ test('after a merge from the base branch, only the files whose own change differ
     const env = { RUNNER_TEMP: runnerTemp, HEAD_SHA: head, GITHUB_TOKEN: '', GITHUB_OUTPUT: f.output };
     const result = runShell(block('Determine review scope', 'run'), f.root, { ...env,
       BASE_REF: 'main', BASE_SHA: f.trusted, LAST_REVIEWED_SHA: reviewed, FORCE_FULL_REVIEW: 'false', RESET_STATE: 'false',
-      SINCE_SHA: '', EVENT_NAME: 'pull_request_target' });
+      SINCE_SHA: sinceSha, EVENT_NAME: 'pull_request_target' });
     assert.equal(result.status, 0, result.stderr);
     const outputs = Object.fromEntries(readFileSync(f.output, 'utf8').trim().split('\n').map((line) => line.split(/=(.*)/s).slice(0, 2)));
     const diff = runShell(block('Generate diff', 'run'), f.root, { ...env, DIFF_BASE_SHA: outputs.diff_base_sha,
@@ -401,6 +401,7 @@ test('after a merge from the base branch, only the files whose own change differ
   assert.deepEqual(run(edited, settled), ['incremental', 'since_last_review_base_moved', f.trusted, ['[id].txt']]);
   assert.match(readFileSync(join(f.root, '.codex-ci/pr-diff.patch'), 'utf8'), /\+two/);
   assert.deepEqual(run(merged, settled), ['prior_findings', 'same_change_base_moved', f.trusted, ['[id].txt', 'kept.txt']]);
+  assert.deepEqual(run(edited, settled, reviewed).slice(0, 2), ['full', 'merge_base_moved'], '--since keeps its scope');
   // Without a settlement of the last reviewed head on this base branch, or its base, the whole PR is reviewed.
   for (const target of [{ ...settled, head_sha: f.base }, { ...settled, base_ref: 'release' }, { ...settled, merge_base_sha: 'd'.repeat(40) }]) {
     assert.deepEqual(run(edited, target), ['full', 'merge_base_moved', f.trusted, ['[id].txt', 'kept.txt']]);

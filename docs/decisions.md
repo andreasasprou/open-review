@@ -72,10 +72,13 @@ what would reopen it.
   carry without a model ([hosted-converge](#hosted-converge)).
 - Everything else stays a full review: a rebase or force-push, a retargeted PR,
   a last reviewed head without a matching projection, a settled base that
-  cannot be fetched, and a path with a newline in its name.
-- Blocking follows the mode, as in [hosted-converge](#hosted-converge). The
-  files changed since the prior projection's head still include the merged
-  base-branch changes, so a new finding in one of those files can block.
+  cannot be fetched, a `--since` request, and a path that has a newline or is
+  not UTF-8. The last now also applies to local runs.
+- Blocking follows the mode, as in [hosted-converge](#hosted-converge). A new
+  finding can block in a scoped file and in a file that differs from the prior
+  projection's head, merged base-branch changes included. The scoped files are
+  needed there: a merge that restores the PR's old text over a base-branch fix
+  leaves the file equal to the prior head.
 - Accepted risk: as for local runs, a base-branch change can break the PR
   without a textual conflict. The consumer's checks run on the combined code,
   and `/<command> full` reviews the whole PR.

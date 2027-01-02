@@ -1980,9 +1980,12 @@ function renderFocusedWorkerSection(workers, ledgerFindings, before = "", after 
 // the files at that head to resolve cited paths, in the review checkout at
 // `cwd`. A deferral whose cited file changed needs a new owner decision
 // (decision converge-after-block). When the prior head is not in the
-// checkout, every file of the PR counts as changed. The head's files are listed
-// even when nothing changed, so a same-head review still resolves cited paths.
-function changedSinceProjection({ priorProjection, target, cwd = process.cwd() }) {
+// checkout, every file of the PR counts as changed. `scopeFiles` are the files
+// the review was scoped to after a merge of the base branch: they count as
+// changed too, because a merge that restores the prior head's text over a
+// base-branch change looks unchanged between the two heads. The head's files are
+// listed even when nothing changed, so a same-head review still resolves cited paths.
+function changedSinceProjection({ priorProjection, target, scopeFiles = [], cwd = process.cwd() }) {
 	const git = (...args) => execFileSync("git", ["-C", cwd, ...args],
 		{ encoding: "utf8", maxBuffer: 256 * 1024 * 1024, stdio: ["ignore", "pipe", "ignore"] }).split("\0").filter(Boolean);
 	const knownPaths = git("ls-tree", "-r", "--name-only", "-z", target.head_sha);
@@ -1995,7 +1998,7 @@ function changedSinceProjection({ priorProjection, target, cwd = process.cwd() }
 	} catch {
 		changedPaths = changed(target.merge_base_sha);
 	}
-	return { changedPaths, knownPaths };
+	return { changedPaths: [...new Set([...changedPaths, ...scopeFiles])], knownPaths };
 }
 
 async function postResults({ recorder,
