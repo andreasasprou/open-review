@@ -19,6 +19,9 @@
 //   force-rewritten, a settlement that does not record its base, or a BLOCK
 //   whose saved local ledger is missing.
 //
+// Hosted reviews use the same rule only after a merge of the base branch
+// (`moved-base`); action.yml scopes every other hosted review itself.
+//
 // After a BLOCK, carry and incremental scopes name that settlement's saved
 // local ledger (`ledger`), so its open findings are carried or re-evaluated.
 
@@ -279,8 +282,24 @@ function githubPermission(recorder, repository, login) {
 	}
 }
 
+/**
+ * Hosted scope after the base moved: the files whose change differs from the one
+ * the authenticated projection settled at `settledHead` on `settledBase`. The
+ * publisher re-evaluates that projection's open findings in every mode, so the
+ * settled gate does not change the scope.
+ */
+function classifyMovedBase({ git, baseRef, baseSha, headSha, settledHead, settledBase }) {
+	return classify({ git, baseRef, baseSha, headSha,
+		latest: { head: settledHead, gate: "PASS", url: "", base: { baseRef, mergeBase: settledBase } } });
+}
+
 function main(recorder, argv) {
 	const [command, ...args] = argv;
+	if (command === "moved-base") {
+		const [root, baseRef, baseSha, headSha, settledHead, settledBase] = args;
+		process.stdout.write(`${JSON.stringify(classifyMovedBase({ git: gitRunner(root), baseRef, baseSha, headSha, settledHead, settledBase }))}\n`);
+		return;
+	}
 	if (command !== "classify") throw new Error("usage: review-scope.cjs classify <root> <repository> <base-ref> <base-sha> <head-sha> <comments.json> <marker> <docs-paths> <full-review> [<rules-path>]");
 	const [root, repository, baseRef, baseSha, headSha, commentsFile, marker, docsPathsText, fullReview, rulesPath = ""] = args;
 	const git = gitRunner(root);

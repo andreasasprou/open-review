@@ -44,7 +44,7 @@ decision entry behind it.
 | `codex-cli-version` | `0.169.1` | [codex-cli-version](#codex-cli-version), [gpt-6-2-models](#gpt-6-2-models) |
 | `review-budget-minutes` | `30` | [review-budget](#review-budget), [gpt-6-2-models](#gpt-6-2-models) |
 | Local scope after a settled review | carry an unchanged patch; otherwise incremental from a settled ancestor; after a BLOCK, only with that run's saved ledger, and a new finding outside the changed files is advisory | [review-scope](#review-scope), [review-once](#review-once), [converge-after-block](#converge-after-block) |
-| Hosted scope after a settled review | incremental from the last reviewed head, where a new finding outside the files changed since the prior projection is advisory; on the head, base branch and merge base the projection settled, an owner event or a review command without `full`, `reset` or `--since` re-evaluates only the prior findings | [review-scope](#review-scope), [hosted-converge](#hosted-converge) |
+| Hosted scope after a settled review | incremental from the last reviewed head, where a new finding outside the files changed since the prior projection is advisory; on the head, base branch and merge base the projection settled, an owner event or a review command without `full`, `reset` or `--since` re-evaluates only the prior findings; after a merge of the base branch, only the files whose own change differs | [review-scope](#review-scope), [hosted-converge](#hosted-converge), [review-once-hosted](#review-once-hosted) |
 | `OPEN_REVIEW_INCREMENTAL_REASONING` (local) | `high` | [review-scope](#review-scope) |
 | `OPEN_REVIEW_INCREMENTAL_TIMEOUT` (local) | `15m` | [review-scope](#review-scope), [gpt-6-2-models](#gpt-6-2-models) |
 | `--docs-only-paths` (local) | none | [review-scope](#review-scope) |
@@ -53,6 +53,34 @@ decision entry behind it.
 
 Newest first. Each entry gives the question, the evidence, the decision, and
 what would reopen it.
+
+### review-once-hosted
+
+**2027-01-02.** Owner decision on cost, without an evaluation run: apply
+[review-once](#review-once) to hosted reviews after a merge of the base branch.
+
+- Evidence: over 46 hours one consumer ran 802 hosted reviews on 368 PRs. In
+  146 of them the base branch had been merged in since the last reviewed head.
+  Each was a full review. Together they used 34% of the input tokens, at a
+  median of about 12M each, against about 3M for a push without a merge. They
+  read 4,083 PR files again; the PR's own change differed in 1,136.
+- Decision: when the base moved and the authenticated prior projection settled
+  the last reviewed head on the same base branch, `review-scope.cjs moved-base`
+  applies the local rule. Files whose change differs get an incremental review
+  of their whole PR patch. With no such file, a `prior_findings` review
+  evaluates the open findings and raises no new ones. A hosted run does not
+  carry without a model ([hosted-converge](#hosted-converge)).
+- Everything else stays a full review: a rebase or force-push, a retargeted PR,
+  a last reviewed head without a matching projection, a settled base that
+  cannot be fetched, and a path with a newline in its name.
+- Blocking follows the mode, as in [hosted-converge](#hosted-converge). The
+  files changed since the prior projection's head still include the merged
+  base-branch changes, so a new finding in one of those files can block.
+- Accepted risk: as for local runs, a base-branch change can break the PR
+  without a textual conflict. The consumer's checks run on the combined code,
+  and `/<command> full` reviews the whole PR.
+- Reopen when a blocking defect ships in a file this scope left out, or when
+  hosted input tokens per review after a base merge do not fall.
 
 ### gpt-6-3-astra-floor-high
 
@@ -1118,7 +1146,8 @@ only when the PR's own change differs, and then only that part.
   without a textual conflict. A base change in another file already could.
   The consumer's checks run on the combined code. `--full-review` asks for a
   full review.
-- Scope: local runs. Hosted reviews are unchanged.
+- Scope: local runs. [review-once-hosted](#review-once-hosted) adds hosted
+  reviews after a merge.
 
 ### review-scope
 
@@ -1153,7 +1182,8 @@ changed 19 lines, about 5% of the PR.
   head and settlement it builds on. Publication refuses a settlement when
   the PR's head, base branch or merge base changed during the run.
 - Incremental reviews, hosted and local, run no focused or rules workers.
-  After a merge from the base branch, a hosted review stays full.
+  After a merge from the base branch, a hosted review stayed full until
+  [review-once-hosted](#review-once-hosted).
 - Replay of the 9 days through these rules, with the focused-worker cut:
   45–53% of the earlier review tokens. It lost 0 of 21 acted-on blocking
   findings and about 10% of acted-on advisory findings after adjusting for

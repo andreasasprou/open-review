@@ -149,9 +149,9 @@ class AssemblyContractTest(unittest.TestCase):
         prompt = engine.assemble(self.core(), self.contract(), "# Part 2 — Rules\n", "parent", "child")
         part3 = " ".join(prompt.split("# Part 3 — ", 1)[1].split())
         self.assertIn(
-            "In mode `prior_findings` the head has not changed since the last settlement: read the scoped diff as "
-            "usual, evaluate only the prior open findings against the collected owner decisions and challenges, "
-            "and raise no new findings.",
+            "In mode `prior_findings` the PR's own change is the same as at the last settlement, on the same head or "
+            "after a merge of the base branch: read the scoped diff as usual, evaluate only the prior open findings "
+            "against the collected owner decisions and challenges, and raise no new findings.",
             part3,
         )
 
