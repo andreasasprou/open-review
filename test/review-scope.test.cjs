@@ -311,6 +311,9 @@ test("a path that is not UTF-8 gets a full review, even when the file left the P
 	const head = commit({ "src/b.ts": lines("b").replace("b 7\n", "b 7 changed\n") });
 	const full = { mode: "full", reason: "path_unrepresentable", files: [] };
 	assert.deepEqual(scope({ baseSha: base, headSha: head, latest: passed(reviewed, base) }), full);
+	const ledger = { runId: "run-1", sessionId: "s1" };
+	assert.deepEqual(scope({ baseSha: base, headSha: reviewed, latest: passed(reviewed, base, { gate: "BLOCK" }), ledger }),
+		{ mode: "carry", reason: "same_head", from: reviewed, settlement: URL, ledger, files: [] }, "a rerun keeps the block");
 	fs.rmSync(latin1);
 	run("commit", "-qam", "drop it");
 	assert.deepEqual(scope({ baseSha: base, headSha: run("rev-parse", "HEAD"), latest: passed(reviewed, base) }), full);

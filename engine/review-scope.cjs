@@ -251,7 +251,8 @@ function classify({ git, baseRef, baseSha, headSha, docsPaths = [], latest = nul
 		before: { mergeBase: latest.base.mergeBase, head: latest.head },
 		after: { mergeBase, head: headSha },
 	});
-	if (undecodable) return full("path_unrepresentable");
+	// The exact settled head and base need no comparison, so they still carry.
+	if (undecodable && !(latest.head === headSha && latest.base.mergeBase === mergeBase)) return full("path_unrepresentable");
 	const scope = { from: latest.head, settlement: latest.url, files: delta, ...(latest.gate === "BLOCK" ? { ledger } : {}) };
 	if (delta.length === 0) return { mode: "carry", reason: latest.head === headSha ? "same_head" : "same_patch", ...scope };
 	if (docsOnlyUnprotected(delta)) return { mode: "carry", reason: "docs_only_change", ...scope };

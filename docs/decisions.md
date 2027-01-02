@@ -67,13 +67,14 @@ what would reopen it.
 - Decision: when the base moved and the authenticated prior projection settled
   the last reviewed head on the same base branch, `review-scope.cjs moved-base`
   applies the local rule. Files whose change differs get an incremental review
-  of their whole PR patch. With no such file, a `prior_findings` review
+  of their whole PR patch. With no such file (4 of the 146), a `prior_findings` review
   evaluates the open findings and raises no new ones. A hosted run does not
   carry without a model ([hosted-converge](#hosted-converge)).
 - Everything else stays a full review: a rebase or force-push, a retargeted PR,
   a last reviewed head without a matching projection, a settled base that
   cannot be fetched, a `--since` request, and a path that has a newline or is
-  not UTF-8. The last now also applies to local runs.
+  not UTF-8. The last now also applies to local runs, except a rerun of the
+  settled head on the same merge base, which is carried as before.
 - Blocking follows the mode, as in [hosted-converge](#hosted-converge). A new
   finding can block in a scoped file and in a file that differs from the prior
   projection's head, merged base-branch changes included. The scoped files are
