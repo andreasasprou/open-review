@@ -35,6 +35,11 @@ no hunt for new findings (a `prior_findings` review); a new finding there is
 advisory. `/open-review full`, `/open-review reset` or a manual dispatch without
 `since-sha` reviews the whole PR, and `--since` keeps its scope.
 
+After a merge of the base branch, the review reads only the files whose own
+change differs from the last reviewed head's: those you edited, or resolved by
+hand. A file that Git merged cleanly keeps its review. When no file differs, the
+run is a `prior_findings` review. A rebase or force-push still gets a full review.
+
 | Input | Default | Purpose |
 |---|---|---|
 | `rules-path` | (required) | Rule pack path. It is read from the default branch. |

@@ -302,6 +302,23 @@ test("a changed path the runner cannot pass line by line gets a full review", (t
 });
 
 // Review P2 (round 2): a historical-base review needs the PR's current base, which may be absent locally.
+test("a path that is not UTF-8 gets a full review, even when the file left the PR", (t) => {
+	const { root, run, commit, lines, base, scope } = repository(t);
+	const latin1 = Buffer.concat([Buffer.from(`${root}/src/caf`), Buffer.from([0xe9]), Buffer.from(".ts")]);
+	fs.writeFileSync(latin1, "one\n");
+	const reviewed = commit({ "src/a.ts": lines("a").replace("a 3\n", "a 3 changed\n") });
+	fs.writeFileSync(latin1, "two\n");
+	const head = commit({ "src/b.ts": lines("b").replace("b 7\n", "b 7 changed\n") });
+	const full = { mode: "full", reason: "path_unrepresentable", files: [] };
+	assert.deepEqual(scope({ baseSha: base, headSha: head, latest: passed(reviewed, base) }), full);
+	const ledger = { runId: "run-1", sessionId: "s1" };
+	assert.deepEqual(scope({ baseSha: base, headSha: reviewed, latest: passed(reviewed, base, { gate: "BLOCK" }), ledger }),
+		{ mode: "carry", reason: "same_head", from: reviewed, settlement: URL, ledger, files: [] }, "a rerun keeps the block");
+	fs.rmSync(latin1);
+	run("commit", "-qam", "drop it");
+	assert.deepEqual(scope({ baseSha: base, headSha: run("rev-parse", "HEAD"), latest: passed(reviewed, base) }), full);
+});
+
 test("the runner fetches the PR's current base before computing its merge base", (t) => {
 	const { root: origin, commit, base } = repository(t);
 	const head = commit({ "src/new.ts": "new\n" });

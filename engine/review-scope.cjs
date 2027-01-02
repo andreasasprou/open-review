@@ -19,6 +19,9 @@
 //   force-rewritten, a settlement that does not record its base, or a BLOCK
 //   whose saved local ledger is missing.
 //
+// Hosted reviews use the same rule only after a merge of the base branch
+// (`moved-base`); action.yml scopes every other hosted review itself.
+//
 // After a BLOCK, carry and incremental scopes name that settlement's saved
 // local ledger (`ledger`), so its open findings are carried or re-evaluated.
 
@@ -124,6 +127,8 @@ function sameChange(git, old, current, { unchanged }) {
 /**
  * Files whose change differs between two versions of a PR. `empty` is true when
  * none of them is in the PR's current patch: the PR only dropped changes.
+ * `undecodable` is true when a path of either version is not UTF-8: it cannot be
+ * named in a scope, and two such paths can look the same.
  */
 function patchDelta(git, { before, after }) {
 	const old = fileStates(git, before.mergeBase, before.head);
@@ -134,7 +139,8 @@ function patchDelta(git, { before, after }) {
 		const unchanged = !current.has(path);
 		return !sameChange(git, parseState(old.get(path)), unchanged ? unchangedState(git, after.head, path) : parseState(current.get(path)), { unchanged });
 	}).sort();
-	return { files, empty: files.every((path) => !current.has(path)) };
+	return { files, empty: files.every((path) => !current.has(path)),
+		undecodable: [...old.keys(), ...current.keys()].some((path) => path.includes("\uFFFD")) };
 }
 
 function escapeExpression(text) {
@@ -241,10 +247,12 @@ function classify({ git, baseRef, baseSha, headSha, docsPaths = [], latest = nul
 	if (latest.base === null) return full("passed_base_unrecorded");
 	if (latest.base.baseRef !== baseRef) return full("base_retargeted");
 	if (!commitExists(git, latest.head) || !commitExists(git, latest.base.mergeBase)) return full("passed_head_missing");
-	const { files: delta, empty } = patchDelta(git, {
+	const { files: delta, empty, undecodable } = patchDelta(git, {
 		before: { mergeBase: latest.base.mergeBase, head: latest.head },
 		after: { mergeBase, head: headSha },
 	});
+	// The exact settled head and base need no comparison, so they still carry.
+	if (undecodable && !(latest.head === headSha && latest.base.mergeBase === mergeBase)) return full("path_unrepresentable");
 	const scope = { from: latest.head, settlement: latest.url, files: delta, ...(latest.gate === "BLOCK" ? { ledger } : {}) };
 	if (delta.length === 0) return { mode: "carry", reason: latest.head === headSha ? "same_head" : "same_patch", ...scope };
 	if (docsOnlyUnprotected(delta)) return { mode: "carry", reason: "docs_only_change", ...scope };
@@ -279,8 +287,24 @@ function githubPermission(recorder, repository, login) {
 	}
 }
 
+/**
+ * Hosted scope after the base moved: the files whose change differs from the one
+ * the authenticated projection settled at `settledHead` on `settledBase`. The
+ * publisher re-evaluates that projection's open findings in every mode, so the
+ * settled gate does not change the scope.
+ */
+function classifyMovedBase({ git, baseRef, baseSha, headSha, settledHead, settledBase }) {
+	return classify({ git, baseRef, baseSha, headSha,
+		latest: { head: settledHead, gate: "PASS", url: "", base: { baseRef, mergeBase: settledBase } } });
+}
+
 function main(recorder, argv) {
 	const [command, ...args] = argv;
+	if (command === "moved-base") {
+		const [root, baseRef, baseSha, headSha, settledHead, settledBase] = args;
+		process.stdout.write(`${JSON.stringify(classifyMovedBase({ git: gitRunner(root), baseRef, baseSha, headSha, settledHead, settledBase }))}\n`);
+		return;
+	}
 	if (command !== "classify") throw new Error("usage: review-scope.cjs classify <root> <repository> <base-ref> <base-sha> <head-sha> <comments.json> <marker> <docs-paths> <full-review> [<rules-path>]");
 	const [root, repository, baseRef, baseSha, headSha, commentsFile, marker, docsPathsText, fullReview, rulesPath = ""] = args;
 	const git = gitRunner(root);
